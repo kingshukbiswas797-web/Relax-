@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" fill="none" role="img" aria-labelledby="rm-title rm-desc">
+  <title id="rm-title">Family AC Rooms — Placeholder Illustration</title>
+  <desc id="rm-desc">Serene air-conditioned family bedroom suite with timber headboard, crisp cream linens, window light, and warm lamps.</desc>
+  <rect width="1200" height="900" fill="#F5EFE6" />
+  <rect x="65" y="65" width="1070" height="770" fill="#FAF6F0" stroke="#4A3728" stroke-width="3" />
+
+  <!-- Subtle sunlit window on right -->
+  <rect x="850" y="160" width="215" height="330" rx="6" fill="#E9EFE7" stroke="#4A3728" stroke-width="2.5" />
+  <line x1="958" y1="160" x2="958" y2="490" stroke="#4A3728" stroke-width="2" />
+  <line x1="850" y1="325" x2="1065" y2="325" stroke="#4A3728" stroke-width="2" />
+  <rect x="850" y="160" width="44" height="330" fill="#D4B483" fill-opacity="0.55" />
+
+  <!-- Wall art frame -->
+  <rect x="330" y="190" width="380" height="175" rx="4" fill="#EFE4D4" stroke="#4A3728" stroke-width="2.5" />
+  <path d="M380 330 Q470 250 560 315 T670 285" stroke="#7B8B6F" stroke-width="4" fill="none" />
+
+  <!-- Timber headboard -->
+  <rect x="275" y="395" width="490" height="180" rx="10" fill="#4A3728" />
+
+  <!-- Bedside tables & warm lamps -->
+  <g stroke="#4A3728" stroke-width="2.5">
+    <rect x="145" y="545" width="105" height="150" rx="4" fill="#E6DDD0" />
+    <path d="M170 480 L225 480 L235 518 L160 518 Z" fill="#D4B483" />
+    <line x1="197" y1="518" x2="197" y2="545" />
+
+    <rect x="790" y="545" width="105" height="150" rx="4" fill="#E6DDD0" />
+    <path d="M815 480 L870 480 L880 518 L805 518 Z" fill="#D4B483" />
+    <line x1="842" y1="518" x2="842" y2="545" />
+  </g>
+
+  <!-- Crisp cream bedding & rust throw -->
+  <rect x="275" y="510" width="490" height="205" rx="12" fill="#FAF6F0" stroke="#4A3728" stroke-width="3" />
+  <rect x="315" y="470" width="185" height="62" rx="12" fill="#EFE4D4" stroke="#4A3728" stroke-width="2" />
+  <rect x="540" y="470" width="185" height="62" rx="12" fill="#EFE4D4" stroke="#4A3728" stroke-width="2" />
+  <rect x="275" y="615" width="490" height="72" fill="#A44A3F" fill-opacity="0.9" stroke="#4A3728" stroke-width="2" />
+
+  <!-- Floor -->
+  <line x1="65" y1="715" x2="1135" y2="715" stroke="#4A3728" stroke-width="2.5" />
+  <rect x="220" y="742" width="600" height="58" rx="6" fill="#E6DDD0" />
+</svg>

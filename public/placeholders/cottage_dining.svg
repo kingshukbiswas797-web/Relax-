@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" fill="none" role="img" aria-labelledby="cot-title cot-desc">
+  <title id="cot-title">Cottage Dining &amp; Seating — Placeholder Illustration</title>
+  <desc id="cot-desc">Private rustic dining cottage with pitched thatched-inspired roof, warm lantern, and greenery.</desc>
+  <rect width="1200" height="900" fill="#F5EFE6" />
+  <path d="M0 640 Q280 585 600 625 T1200 610 L1200 900 L0 900 Z" fill="#DCE2D4" />
+  <rect x="0" y="685" width="1200" height="215" fill="#7B8B6F" fill-opacity="0.28" />
+
+  <!-- Rustic dining cottage -->
+  <path d="M220 380 L600 185 L980 380 Z" fill="#4A3728" />
+  <path d="M265 365 L600 205 L935 365" stroke="#D4B483" stroke-width="4" stroke-dasharray="14 8" />
+  <rect x="295" y="380" width="610" height="305" fill="#FAF6F0" stroke="#4A3728" stroke-width="3" />
+
+  <!-- Timber veranda posts -->
+  <rect x="330" y="380" width="22" height="305" fill="#4A3728" />
+  <rect x="848" y="380" width="22" height="305" fill="#4A3728" />
+
+  <!-- Warm glowing cottage interior -->
+  <rect x="420" y="420" width="360" height="265" rx="6" fill="#EFE4D4" stroke="#4A3728" stroke-width="2" />
+  <circle cx="600" cy="490" r="65" fill="#D4B483" fill-opacity="0.5" />
+  <line x1="600" y1="380" x2="600" y2="455" stroke="#4A3728" stroke-width="2.5" />
+  <circle cx="600" cy="468" r="18" fill="#A44A3F" stroke="#4A3728" stroke-width="2" />
+
+  <!-- Private table inside cottage -->
+  <rect x="475" y="575" width="250" height="20" rx="4" fill="#4A3728" />
+  <line x1="515" y1="595" x2="515" y2="685" stroke="#4A3728" stroke-width="3" />
+  <line x1="685" y1="595" x2="685" y2="685" stroke="#4A3728" stroke-width="3" />
+
+  <!-- Surrounding tropical & garden foliage -->
+  <circle cx="170" cy="540" r="95" fill="#7B8B6F" fill-opacity="0.82" />
+  <circle cx="1030" cy="540" r="95" fill="#7B8B6F" fill-opacity="0.82" />
+  <circle cx="255" cy="645" r="45" fill="#4B5941" fill-opacity="0.75" />
+  <circle cx="945" cy="645" r="45" fill="#4B5941" fill-opacity="0.75" />
+</svg>

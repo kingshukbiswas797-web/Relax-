@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" fill="none" role="img" aria-labelledby="gar-title gar-desc">
+  <title id="gar-title">Garden &amp; Lawn — Placeholder Illustration</title>
+  <desc id="gar-desc">Manicured evening garden lawn with warm festoon lights, stone walkway, and outdoor dining tables.</desc>
+  <rect width="1600" height="1000" fill="#F5EFE6" />
+  <path d="M0 490 Q400 420 800 465 T1600 450 L1600 1000 L0 1000 Z" fill="#DCE4D4" />
+  <path d="M0 575 Q440 530 920 565 T1600 550 L1600 1000 L0 1000 Z" fill="#7B8B6F" fill-opacity="0.38" />
+
+  <!-- Festoon light poles and string -->
+  <line x1="210" y1="260" x2="210" y2="670" stroke="#4A3728" stroke-width="8" />
+  <line x1="800" y1="240" x2="800" y2="620" stroke="#4A3728" stroke-width="8" />
+  <line x1="1390" y1="260" x2="1390" y2="670" stroke="#4A3728" stroke-width="8" />
+  <path d="M210 275 Q505 375 800 255 Q1095 375 1390 275" stroke="#4A3728" stroke-width="3" fill="none" />
+
+  <!-- Warm bulbs -->
+  <g fill="#D49B54" stroke="#4A3728" stroke-width="1.5">
+    <circle cx="320" cy="316" r="11" />
+    <circle cx="445" cy="336" r="11" />
+    <circle cx="570" cy="330" r="11" />
+    <circle cx="690" cy="296" r="11" />
+    <circle cx="910" cy="296" r="11" />
+    <circle cx="1030" cy="330" r="11" />
+    <circle cx="1155" cy="336" r="11" />
+    <circle cx="1280" cy="316" r="11" />
+  </g>
+
+  <!-- Stone pathway -->
+  <path d="M710 610 L560 1000 L1040 1000 L890 610 Z" fill="#E6DDD0" stroke="#4A3728" stroke-width="2" />
+
+  <!-- Outdoor garden dining umbrellas & tables -->
+  <g stroke="#4A3728" stroke-width="2.5">
+    <path d="M295 570 L450 500 L605 570 Z" fill="#FAF6F0" />
+    <line x1="450" y1="500" x2="450" y2="735" />
+    <rect x="355" y="655" width="190" height="18" rx="4" fill="#4A3728" />
+    <rect x="305" y="630" width="38" height="105" rx="4" fill="#A44A3F" />
+    <rect x="557" y="630" width="38" height="105" rx="4" fill="#A44A3F" />
+
+    <path d="M995 570 L1150 500 L1305 570 Z" fill="#FAF6F0" />
+    <line x1="1150" y1="500" x2="1150" y2="735" />
+    <rect x="1055" y="655" width="190" height="18" rx="4" fill="#4A3728" />
+    <rect x="1005" y="630" width="38" height="105" rx="4" fill="#A44A3F" />
+    <rect x="1257" y="630" width="38" height="105" rx="4" fill="#A44A3F" />
+  </g>
+
+  <!-- Garden shrubs -->
+  <circle cx="115" cy="645" r="78" fill="#4B5941" fill-opacity="0.78" />
+  <circle cx="1485" cy="645" r="78" fill="#4B5941" fill-opacity="0.78" />
+</svg>

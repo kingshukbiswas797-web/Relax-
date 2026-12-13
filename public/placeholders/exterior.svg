@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" fill="none" role="img" aria-labelledby="ext-title ext-desc">
+  <title id="ext-title">Relax Property Exterior — Placeholder Illustration</title>
+  <desc id="ext-desc">Rustic brick and timber facade of Relax in Tehatta surrounded by garden foliage.</desc>
+  <rect width="1200" height="900" fill="#F5EFE6" />
+  <circle cx="960" cy="190" r="110" fill="#E6D5BD" />
+  <path d="M0 640 Q320 590 640 635 T1200 620 L1200 900 L0 900 Z" fill="#DCE2D4" />
+
+  <!-- Building main volume -->
+  <rect x="190" y="290" width="820" height="390" fill="#FAF6F0" stroke="#4A3728" stroke-width="3" />
+  <path d="M150 290 L600 170 L1050 290 Z" fill="#A44A3F" stroke="#4A3728" stroke-width="3" />
+  <rect x="230" y="340" width="740" height="58" fill="#E6DDD0" stroke="#4A3728" stroke-width="2" />
+
+  <!-- Architectural signboard -->
+  <rect x="470" y="352" width="260" height="34" rx="4" fill="#4A3728" />
+  <text x="600" y="375" text-anchor="middle" fill="#FAF6F0" font-family="Georgia, serif" font-size="20" letter-spacing="4">RELAX</text>
+
+  <!-- Windows & central entrance -->
+  <rect x="260" y="445" width="150" height="140" rx="6" fill="#EFE4D4" stroke="#4A3728" stroke-width="2.5" />
+  <line x1="335" y1="445" x2="335" y2="585" stroke="#4A3728" stroke-width="2" />
+  <rect x="790" y="445" width="150" height="140" rx="6" fill="#EFE4D4" stroke="#4A3728" stroke-width="2.5" />
+  <line x1="865" y1="445" x2="865" y2="585" stroke="#4A3728" stroke-width="2" />
+
+  <path d="M515 680 L515 490 A85 85 0 0 1 685 490 L685 680 Z" fill="#4A3728" />
+  <path d="M535 680 L535 498 A65 65 0 0 1 665 498 L665 680 Z" fill="#D4B483" fill-opacity="0.7" />
+  <line x1="600" y1="433" x2="600" y2="680" stroke="#4A3728" stroke-width="3" />
+
+  <!-- Pathway & Lawn -->
+  <rect x="0" y="680" width="1200" height="220" fill="#7B8B6F" fill-opacity="0.25" />
+  <path d="M520 680 L430 900 L770 900 L680 680 Z" fill="#E6DDD0" stroke="#4A3728" stroke-width="2" />
+
+  <!-- Trees & shrubs -->
+  <circle cx="130" cy="540" r="85" fill="#7B8B6F" fill-opacity="0.85" />
+  <circle cx="1070" cy="540" r="85" fill="#7B8B6F" fill-opacity="0.85" />
+  <circle cx="215" cy="655" r="36" fill="#4B5941" fill-opacity="0.8" />
+  <circle cx="985" cy="655" r="36" fill="#4B5941" fill-opacity="0.8" />
+</svg>

@@ -1,0 +1,48 @@
+{
+  "name": "relax-hospitality",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "dev:local": "node scripts/with-local-db.mjs -- next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "db:generate": "prisma generate",
+    "db:migrate:local": "node scripts/with-local-db.mjs -- npx.cmd prisma migrate deploy",
+    "db:seed:local": "node scripts/with-local-db.mjs -- npx.cmd tsx prisma/seed.ts",
+    "test": "node scripts/with-local-db.mjs --ephemeral -- npx.cmd vitest run",
+    "test:e2e": "node scripts/with-local-db.mjs --ephemeral -- npx.cmd playwright test"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@electric-sql/pglite-socket": "^0.3.3",
+    "@fontsource/cormorant-garamond": "^5.3.1",
+    "@fontsource/dm-sans": "^5.3.1",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
+    "cloudinary": "^2.11.0",
+    "lucide-react": "^1.91.0",
+    "next": "^16.5.1",
+    "pg": "^8.23.1",
+    "prisma": "^7.10.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.24.4"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@tailwindcss/postcss": "^4.3.5",
+    "@types/node": "^22.15.0",
+    "@types/pg": "^8.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "eslint": "^9.25.0",
+    "eslint-config-next": "^16.5.1",
+    "tailwindcss": "^4.3.5",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.4"
+  }
+}
