@@ -1,38 +1,52 @@
 "use client";
 
 import * as React from "react";
-import { Lock, Pencil, Plus, Shield, UserCheck } from "lucide-react";
+import type { AdminRole } from "@prisma/client";
+import { Pencil, Plus, ShieldAlert, Trash2 } from "lucide-react";
+import {
+  createAdminUserAction,
+  deleteAdminUserAction,
+  updateAdminUserAction,
+} from "@/app/admin/actions";
+import type { AdminUserRow } from "@/components/admin/AdminTypes";
 import {
   Badge,
   Button,
   Card,
   CardContent,
-  ErrorState,
+  CardDescription,
+  CardHeader,
+  CardTitle,
   Input,
   Modal,
   Select,
-  Skeleton,
   useToast,
 } from "@/components/ui";
-import { AdminApiError, adminFetch } from "./adminApi";
-import type { AdminProfile, AdminRole, AdminUserDTO } from "./AdminTypes";
 
 export interface AdminUsersPanelProps {
-  currentAdmin: AdminProfile;
+  currentUserId: string;
+  users: AdminUserRow[];
+  onUpsertUser: (row: AdminUserRow) => void;
+  onDeleteUser: (id: string) => void;
 }
 
-export function AdminUsersPanel({ currentAdmin }: AdminUsersPanelProps) {
-  const { showToast } = useToast();
-  const isAdmin = currentAdmin.role === "ADMIN";
+const ROLE_OPTIONS = [
+  { value: "STAFF", label: "Staff (Operations & CMS)" },
+  { value: "ADMIN", label: "Administrator (Full Access)" },
+];
 
-  const [users, setUsers] = React.useState<AdminUserDTO[]>([]);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+export function AdminUsersPanel({
+  currentUserId,
+  users,
+  onUpsertUser,
+  onDeleteUser,
+}: AdminUsersPanelProps) {
+  const { pushToast } = useToast();
 
   const [modalOpen, setModalOpen] = React.useState(false);
-  const [editing, setEditing] = React.useState<AdminUserDTO | null>(null);
+  const [editingUser, setEditingUser] = React.useState<AdminUserRow | null>(null);
   const [saving, setSaving] = React.useState(false);
-  const [formError, setFormError] = React.useState<string | null>(null);
+  const [busyId, setBusyId] = React.useState<string | null>(null);
 
   const [form, setForm] = React.useState({
     name: "",
@@ -42,73 +56,13 @@ export function AdminUsersPanel({ currentAdmin }: AdminUsersPanelProps) {
     isActive: true,
   });
 
-  const loadUsers = React.useCallback(async () => {
-    if (!isAdmin) {
-      setLoading(false);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await adminFetch<AdminUserDTO[]>("/api/admin/users");
-      setUsers(res.data);
-    } catch (err) {
-      setError(
-        err instanceof AdminApiError ? err.message : "Failed to load admin users."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [isAdmin]);
+  const activeAdminCount = React.useMemo(
+    () => users.filter((u) => u.role === "ADMIN" && u.isActive).length,
+    [users]
+  );
 
-  React.useEffect(() => {
-    let active = true;
-    (async () => {
-      if (!isAdmin) {
-        await Promise.resolve();
-        if (active) setLoading(false);
-        return;
-      }
-      try {
-        const res = await adminFetch<AdminUserDTO[]>("/api/admin/users");
-        if (!active) return;
-        setUsers(res.data);
-        setError(null);
-      } catch (err) {
-        if (!active) return;
-        setError(
-          err instanceof AdminApiError ? err.message : "Failed to load admin users."
-        );
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [isAdmin]);
-
-  if (!isAdmin) {
-    return (
-      <Card elevated>
-        <CardContent className="flex items-start gap-3 py-8">
-          <Lock className="mt-0.5 h-6 w-6 shrink-0 text-[#A44A3F]" aria-hidden="true" />
-          <div className="space-y-1">
-            <h2 className="font-serif text-2xl font-bold text-[#4A3728]">
-              Admin Users &amp; Roles (ADMIN Only)
-            </h2>
-            <p className="text-sm text-[#5C534B]">
-              Creating staff accounts, changing roles, or deactivating access is restricted to <strong>ADMIN</strong> accounts.
-            </p>
-          </div>
-        </CardContent>
-      </Card>
-    );
-  }
-
-  function openCreate() {
-    setEditing(null);
-    setFormError(null);
+  const openCreate = () => {
+    setEditingUser(null);
     setForm({
       name: "",
       email: "",
@@ -117,11 +71,10 @@ export function AdminUsersPanel({ currentAdmin }: AdminUsersPanelProps) {
       isActive: true,
     });
     setModalOpen(true);
-  }
+  };
 
-  function openEdit(user: AdminUserDTO) {
-    setEditing(user);
-    setFormError(null);
+  const openEdit = (user: AdminUserRow) => {
+    setEditingUser(user);
     setForm({
       name: user.name,
       email: user.email,
@@ -130,227 +83,252 @@ export function AdminUsersPanel({ currentAdmin }: AdminUsersPanelProps) {
       isActive: user.isActive,
     });
     setModalOpen(true);
-  }
+  };
 
-  async function handleSave(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setFormError(null);
-
-    if (!editing && form.password.length < 8) {
-      setFormError("Password must be at least 8 characters for a new user.");
-      return;
-    }
-    if (editing && form.password && form.password.length < 8) {
-      setFormError("New password must be at least 8 characters (or leave blank to keep current).");
-      return;
-    }
-
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
     setSaving(true);
     try {
-      if (editing) {
-        const body: Record<string, unknown> = {
-          name: form.name.trim(),
-          email: form.email.trim().toLowerCase(),
+      if (editingUser) {
+        const payload: {
+          name: string;
+          email: string;
+          role: AdminRole;
+          isActive: boolean;
+          password?: string;
+        } = {
+          name: form.name,
+          email: form.email,
           role: form.role,
           isActive: form.isActive,
         };
-        if (form.password) {
-          body.password = form.password;
+        if (form.password.trim()) {
+          payload.password = form.password;
         }
-        await adminFetch(`/api/admin/users/${editing.id}`, {
-          method: "PATCH",
-          body: JSON.stringify(body),
-        });
-        showToast({ title: `Updated ${form.name}`, variant: "success" });
+
+        const res = await updateAdminUserAction(editingUser.id, payload);
+        if (!res.ok) {
+          pushToast({
+            tone: "error",
+            title: "Could not update user",
+            description: res.error.message,
+          });
+          return;
+        }
+        onUpsertUser(res.data);
+        setModalOpen(false);
+        pushToast({ tone: "success", title: "Account updated" });
       } else {
-        await adminFetch("/api/admin/users", {
-          method: "POST",
-          body: JSON.stringify({
-            name: form.name.trim(),
-            email: form.email.trim().toLowerCase(),
-            password: form.password,
-            role: form.role,
-            isActive: form.isActive,
-          }),
+        const res = await createAdminUserAction({
+          name: form.name,
+          email: form.email,
+          password: form.password,
+          role: form.role,
+          isActive: form.isActive,
         });
-        showToast({ title: `Created ${form.name}`, variant: "success" });
+        if (!res.ok) {
+          pushToast({
+            tone: "error",
+            title: "Could not create user",
+            description: res.error.message,
+          });
+          return;
+        }
+        onUpsertUser(res.data);
+        setModalOpen(false);
+        pushToast({ tone: "success", title: "Staff/Admin account created" });
       }
-      setModalOpen(false);
-      await loadUsers();
-    } catch (err) {
-      setFormError(
-        err instanceof AdminApiError ? err.message : "Failed to save user."
-      );
     } finally {
       setSaving(false);
     }
-  }
+  };
+
+  const handleDelete = async (user: AdminUserRow) => {
+    setBusyId(user.id);
+    try {
+      const res = await deleteAdminUserAction(user.id);
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Cannot delete account",
+          description: res.error.message,
+        });
+        return;
+      }
+      onDeleteUser(user.id);
+      pushToast({ tone: "success", title: `Removed account ${user.email}` });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const isEditingSelf = editingUser?.id === currentUserId;
+  const isLastActiveAdmin =
+    Boolean(editingUser) &&
+    editingUser?.role === "ADMIN" &&
+    editingUser?.isActive &&
+    activeAdminCount <= 1;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-2xl font-bold text-[#4A3728]">
-            Staff &amp; Admin Accounts
-          </h2>
-          <p className="text-sm text-[#5C534B]">
-            Role changes, password resets, or deactivations immediately revoke existing login sessions.
-          </p>
-        </div>
-        <Button variant="primary" onClick={openCreate}>
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          Add Staff / Admin
-        </Button>
-      </div>
+      <Card tone="warm">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <CardTitle className="text-2xl text-[#4A3728]">
+                Staff &amp; Administrator Accounts
+              </CardTitle>
+              <Badge variant="rust">ADMIN ONLY</Badge>
+            </div>
+            <CardDescription>
+              Manage hospitality staff and administrator credentials. Self-demotion,
+              self-deactivation, and removing the last active administrator are
+              automatically prevented.
+            </CardDescription>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />}
+            onClick={openCreate}
+          >
+            Add Team Account
+          </Button>
+        </CardHeader>
 
-      {error && (
-        <ErrorState
-          description={error}
-          action={
-            <Button variant="outline" onClick={() => void loadUsers()}>
-              Retry
-            </Button>
-          }
-        />
-      )}
-
-      {loading ? (
-        <div className="space-y-3">
-          {Array.from({ length: 2 }).map((_, i) => (
-            <Skeleton key={i} className="h-24 w-full rounded-lg" />
-          ))}
-        </div>
-      ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <CardContent className="space-y-3">
           {users.map((user) => {
-            const isSelf = user.id === currentAdmin.id;
+            const isSelf = user.id === currentUserId;
+            const cannotDelete =
+              isSelf || (user.role === "ADMIN" && user.isActive && activeAdminCount <= 1);
+
             return (
-              <Card key={user.id} elevated>
-                <CardContent className="space-y-3 pt-5">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-serif text-xl font-bold text-[#4A3728]">
-                          {user.name}
-                        </h3>
-                        {isSelf && <Badge variant="outline">You</Badge>}
-                      </div>
-                      <p className="text-sm text-[#5C534B]">{user.email}</p>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5">
-                      <Badge variant={user.role === "ADMIN" ? "mocha" : "default"}>
-                        {user.role === "ADMIN" ? (
-                          <Shield className="h-3 w-3" aria-hidden="true" />
-                        ) : (
-                          <UserCheck className="h-3 w-3" aria-hidden="true" />
-                        )}
-                        {user.role}
-                      </Badge>
-                      <Badge variant={user.isActive ? "sage" : "cancelled"}>
-                        {user.isActive ? "Active" : "Deactivated"}
-                      </Badge>
-                    </div>
+              <div
+                key={user.id}
+                className="flex flex-col gap-3 rounded-xl border border-[#4A3728]/15 bg-[#F5EFE6]/70 p-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-serif text-xl font-semibold text-[#4A3728]">
+                      {user.name}
+                    </span>
+                    <Badge variant={user.role === "ADMIN" ? "rust" : "mocha"}>
+                      {user.role}
+                    </Badge>
+                    <Badge variant={user.isActive ? "sage" : "outline"}>
+                      {user.isActive ? "Active" : "Deactivated"}
+                    </Badge>
+                    {isSelf ? <Badge variant="oat">You</Badge> : null}
                   </div>
-
-                  <p className="text-xs text-[#5C534B]">
+                  <p className="text-sm text-[#2A2A2A]/85">{user.email}</p>
+                  <p className="text-xs text-[#2A2A2A]/70">
                     Last sign-in:{" "}
                     {user.lastLoginAt
-                      ? new Date(user.lastLoginAt).toLocaleString("en-IN")
+                      ? user.lastLoginAt.slice(0, 16).replace("T", " ")
                       : "Never"}
                   </p>
+                </div>
 
+                <div className="flex shrink-0 flex-wrap gap-2">
                   <Button
                     variant="outline"
                     size="sm"
+                    leftIcon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}
                     onClick={() => openEdit(user)}
                   >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                    Edit Account
+                    Edit
                   </Button>
-                </CardContent>
-              </Card>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={cannotDelete}
+                    loading={busyId === user.id}
+                    leftIcon={
+                      <Trash2 className="h-3.5 w-3.5 text-[#A44A3F]" aria-hidden="true" />
+                    }
+                    onClick={() => handleDelete(user)}
+                    aria-label={`Delete user ${user.email}`}
+                  >
+                    Delete
+                  </Button>
+                </div>
+              </div>
             );
           })}
-        </div>
-      )}
+        </CardContent>
+      </Card>
 
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editing ? `Edit Account: ${editing.name}` : "Create Staff or Admin Account"}
+        title={editingUser ? `Edit Account: ${editingUser.name}` : "Add Team Account"}
+        size="md"
       >
         <form onSubmit={handleSave} className="space-y-4">
-          {formError && (
-            <p role="alert" className="rounded-md border border-[#A44A3F] bg-[#F8EAE8] p-3 text-sm text-[#8B3D33]">
-              {formError}
-            </p>
-          )}
-
           <Input
             label="Full Name"
             required
             value={form.name}
-            onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
+            onChange={(e) => setForm((prev) => ({ ...prev, name: e.target.value }))}
           />
-
           <Input
+            label="Work Email"
             type="email"
-            label="Email Address"
             required
             value={form.email}
-            onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))}
+            onChange={(e) => setForm((prev) => ({ ...prev, email: e.target.value }))}
           />
-
           <Input
+            label={editingUser ? "New Password (leave blank to keep current)" : "Password"}
             type="password"
-            label={editing ? "Reset Password (leave blank to keep)" : "Password (min 8 chars)"}
-            required={!editing}
+            required={!editingUser}
+            minLength={8}
+            placeholder="Minimum 8 characters"
             value={form.password}
-            onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
+            onChange={(e) =>
+              setForm((prev) => ({ ...prev, password: e.target.value }))
+            }
           />
-
           <Select
             label="Role"
             value={form.role}
-            disabled={editing?.id === currentAdmin.id}
+            options={ROLE_OPTIONS}
+            disabled={isEditingSelf || isLastActiveAdmin}
             onChange={(e) =>
-              setForm((f) => ({ ...f, role: e.target.value as AdminRole }))
-            }
-            options={[
-              { value: "STAFF", label: "STAFF (Menu, Rooms, Enquiries, Media, Reviews)" },
-              { value: "ADMIN", label: "ADMIN (Full access including Settings & Users)" },
-            ]}
-            helperText={
-              editing?.id === currentAdmin.id
-                ? "You cannot demote your own active ADMIN account."
-                : undefined
+              setForm((prev) => ({ ...prev, role: e.target.value as AdminRole }))
             }
           />
 
-          <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#2A2A2A] cursor-pointer">
+          <label className="flex items-center gap-2.5 rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-3.5 text-sm text-[#4A3728]">
             <input
               type="checkbox"
               checked={form.isActive}
-              disabled={editing?.id === currentAdmin.id}
+              disabled={isEditingSelf || isLastActiveAdmin}
               onChange={(e) =>
-                setForm((f) => ({ ...f, isActive: e.target.checked }))
+                setForm((prev) => ({ ...prev, isActive: e.target.checked }))
               }
               className="h-4 w-4 accent-[#A44A3F]"
             />
-            Account is active
+            <span>Account Active (can sign in)</span>
           </label>
 
-          <div className="flex justify-end gap-2 border-t border-[#E6DDD0] pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setModalOpen(false)}
-            >
+          {isEditingSelf || isLastActiveAdmin ? (
+            <div className="flex items-start gap-2 rounded-lg bg-[#EDE4D7] p-3 text-xs text-[#4A3728]">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#A44A3F]" aria-hidden="true" />
+              <span>
+                {isEditingSelf
+                  ? "You cannot demote or deactivate your own signed-in administrator account."
+                  : "At least one active administrator account must remain enabled."}
+              </span>
+            </div>
+          ) : null}
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" isLoading={saving}>
-              {editing ? "Save Account" : "Create Account"}
+            <Button type="submit" variant="primary" loading={saving}>
+              {editingUser ? "Save Account" : "Create Account"}
             </Button>
           </div>
         </form>

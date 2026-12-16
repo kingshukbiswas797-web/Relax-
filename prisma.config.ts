@@ -1,14 +1,8 @@
-import fs from "node:fs";
-import path from "node:path";
+import { existsSync } from "node:fs";
 import { defineConfig } from "prisma/config";
 
-const envPath = path.resolve(process.cwd(), ".env");
-if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
-  try {
-    process.loadEnvFile(envPath);
-  } catch {
-    // Ignore malformed or unreadable .env during config bootstrap
-  }
+if (!process.env.DATABASE_URL && existsSync(".env") && typeof process.loadEnvFile === "function") {
+  process.loadEnvFile(".env");
 }
 
 const DEFAULT_LOCAL_URL =

@@ -4,7 +4,8 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
-  reactStrictMode: true,
+  poweredByHeader: false,
+  serverExternalPackages: ["@electric-sql/pglite", "@electric-sql/pglite-socket"],
 };
 
 export default nextConfig;

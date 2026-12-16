@@ -1,101 +1,97 @@
+import crypto from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { getOptionalAdminSession, requireAdminSession } from "@/lib/auth";
+import { NextRequest } from "next/server";
+import { AppError, created, handleRouteError, ok } from "@/lib/api-response";
+import { getOptionalRequestAdmin, requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { slugify } from "@/lib/sanitize";
-import { menuItemCreateSchema, menuQuerySchema } from "@/lib/validators";
+import { createMenuItemSchema, menuQuerySchema } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
-function serializeMenuItem<T extends { price: Prisma.Decimal | null }>(item: T) {
-  return {
-    ...item,
-    price: item.price !== null ? Number(item.price) : null,
-  };
-}
-
-async function resolveUniqueMenuSlug(baseName: string): Promise<string> {
-  const base = slugify(baseName, 90);
-  let candidate = base;
-  let counter = 2;
-
-  while (true) {
-    const existing = await prisma.menuItem.findUnique({
-      where: { slug: candidate },
-      select: { id: true },
-    });
-    if (!existing) return candidate;
-    candidate = `${base}-${counter}`;
-    counter += 1;
+async function resolveUniqueMenuItemSlug(name: string, explicitSlug?: string): Promise<string> {
+  if (explicitSlug) {
+    return explicitSlug;
   }
+  const base = slugify(name) || `dish-${Date.now()}`;
+  const existing = await prisma.menuItem.findUnique({
+    where: { slug: base },
+    select: { id: true },
+  });
+  if (!existing) return base;
+  return `${base}-${crypto.randomBytes(2).toString("hex")}`;
 }
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const rawParams: Record<string, string> = {};
-    searchParams.forEach((value, key) => {
-      rawParams[key] = value;
+    const sp = req.nextUrl.searchParams;
+    const query = menuQuerySchema.parse({
+      page: sp.get("page") ?? undefined,
+      pageSize: sp.get("pageSize") ?? undefined,
+      category: sp.get("category") ?? undefined,
+      dietaryType: sp.get("dietaryType") ?? undefined,
+      featured: sp.get("featured") ?? undefined,
+      recommended: sp.get("recommended") ?? undefined,
+      search: sp.get("search") ?? undefined,
+      includeUnavailable: sp.get("includeUnavailable") ?? undefined,
     });
 
-    const query = menuQuerySchema.parse(rawParams);
-
-    let includeUnavailable = false;
-    if (query.includeUnavailable === "true") {
-      const session = await getOptionalAdminSession(req);
-      includeUnavailable = Boolean(session);
+    const admin = await getOptionalRequestAdmin(req);
+    if (query.includeUnavailable && !admin) {
+      throw new AppError(
+        401,
+        "UNAUTHORIZED",
+        "Authentication required to include unavailable menu items"
+      );
     }
 
-    const where: Prisma.MenuItemWhereInput = {};
+    const includeUnavailable = Boolean(query.includeUnavailable && admin);
 
+    const where: Prisma.MenuItemWhereInput = {};
     if (!includeUnavailable) {
       where.isAvailable = true;
     }
 
     if (query.category) {
       where.category = {
-        slug: query.category,
         ...(includeUnavailable ? {} : { isActive: true }),
+        OR: [{ slug: query.category }, { id: query.category }],
       };
     } else if (!includeUnavailable) {
       where.category = { isActive: true };
     }
 
-    if (query.dietary) {
-      where.dietaryType = query.dietary;
+    if (query.dietaryType !== undefined) {
+      where.dietaryType = query.dietaryType;
     }
-
     if (query.featured !== undefined) {
-      where.isFeatured = query.featured === "true";
+      where.isFeatured = query.featured;
     }
-
-    if (query.special !== undefined) {
-      where.isSpecialRecommendation = query.special === "true";
+    if (query.recommended !== undefined) {
+      where.isRecommended = query.recommended;
     }
-
     if (query.search) {
       where.OR = [
         { name: { contains: query.search, mode: "insensitive" } },
         { description: { contains: query.search, mode: "insensitive" } },
-        { tags: { has: query.search } },
+        { specialTags: { has: query.search } },
       ];
     }
 
-    const skip = (query.page - 1) * query.limit;
+    const skip = (query.page - 1) * query.pageSize;
 
     const [items, total] = await Promise.all([
       prisma.menuItem.findMany({
         where,
         orderBy: [{ displayOrder: "asc" }, { name: "asc" }],
         skip,
-        take: query.limit,
+        take: query.pageSize,
         include: {
           category: {
             select: {
               id: true,
               name: true,
               slug: true,
-              isFeatured: true,
               isActive: true,
             },
           },
@@ -104,29 +100,22 @@ export async function GET(req: Request) {
       prisma.menuItem.count({ where }),
     ]);
 
-    return apiOk(items.map(serializeMenuItem), {
+    return ok(items, {
       page: query.page,
-      limit: query.limit,
+      pageSize: query.pageSize,
       total,
-      totalPages: Math.ceil(total / query.limit),
+      totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
     });
-  } catch (err) {
-    return handleApiError(err);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/menu");
   }
 }
 
 export async function POST(req: Request) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
-
-    const parsed = menuItemCreateSchema.parse(rawBody);
+    await requireAuth(req);
+    const body = await req.json();
+    const parsed = createMenuItemSchema.parse(body);
 
     const category = await prisma.menuCategory.findUnique({
       where: { id: parsed.categoryId },
@@ -134,31 +123,35 @@ export async function POST(req: Request) {
     });
 
     if (!category) {
-      throw new AppError("NOT_FOUND", "Menu category not found", 404);
+      throw new AppError(404, "NOT_FOUND", "Menu category was not found");
     }
 
-    const slug = parsed.slug ?? (await resolveUniqueMenuSlug(parsed.name));
+    const slug = await resolveUniqueMenuItemSlug(parsed.name, parsed.slug);
 
-    const created = await prisma.menuItem.create({
+    const item = await prisma.menuItem.create({
       data: {
-        categoryId: parsed.categoryId,
+        categoryId: category.id,
         name: parsed.name,
         slug,
-        description: parsed.description,
-        price: parsed.price,
-        priceNote: parsed.priceNote ?? null,
+        description: parsed.description ?? null,
+        priceInPaise: parsed.priceInPaise ?? null,
         currency: parsed.currency,
-        imageUrl: parsed.imageUrl ?? null,
-        imageSlotKey: parsed.imageSlotKey ?? null,
-        isAvailable: parsed.isAvailable,
-        isFeatured: parsed.isFeatured,
-        isSpecialRecommendation: parsed.isSpecialRecommendation,
+        priceDisplayLabel: parsed.priceDisplayLabel ?? null,
         dietaryType: parsed.dietaryType,
+        specialTags: parsed.specialTags,
         spiceLevel: parsed.spiceLevel ?? null,
-        tags: parsed.tags,
+        isFeatured: parsed.isFeatured,
+        isRecommended: parsed.isRecommended,
+        isAvailable: parsed.isAvailable,
+        isOrderable: parsed.isOrderable,
         prepTimeMinutes: parsed.prepTimeMinutes ?? null,
-        isOrderableFuture: parsed.isOrderableFuture,
+        taxRateBps: parsed.taxRateBps ?? null,
+        imageUrl: parsed.imageUrl ?? null,
+        imageAlt: parsed.imageAlt ?? null,
+        slotKey: parsed.slotKey ?? null,
         displayOrder: parsed.displayOrder,
+        seoTitle: parsed.seoTitle ?? null,
+        seoDescription: parsed.seoDescription ?? null,
       },
       include: {
         category: {
@@ -166,15 +159,14 @@ export async function POST(req: Request) {
             id: true,
             name: true,
             slug: true,
-            isFeatured: true,
             isActive: true,
           },
         },
       },
     });
 
-    return apiOk(serializeMenuItem(created), undefined, 201);
-  } catch (err) {
-    return handleApiError(err);
+    return created(item);
+  } catch (error) {
+    return handleRouteError(error, "POST /api/menu");
   }
 }

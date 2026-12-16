@@ -1,128 +1,113 @@
 import Link from "next/link";
-import { MapPin, UtensilsCrossed, BedDouble, Trees } from "lucide-react";
-import { SlotImage, buttonVariants } from "@/components/ui";
-import type { ResolvedImageSlot } from "@/lib/image-slots";
-import type { HomepageSectionsCopy, PublicBusinessInfo } from "./public-types";
+import { ArrowRight, MapPin, Sparkles } from "lucide-react";
+import type {
+  HeroContentConfig,
+  ImageSlotOverridesMap,
+  PublicBusinessInfo,
+} from "@/components/sections/public-types";
+import { SlotImage } from "@/components/ui";
 
 export interface HomeHeroProps {
+  heroContent: HeroContentConfig;
   businessInfo: PublicBusinessInfo;
-  homepageSections: HomepageSectionsCopy;
-  heroSlot: ResolvedImageSlot;
+  imageSlotOverrides: ImageSlotOverridesMap;
 }
 
 export function HomeHero({
+  heroContent,
   businessInfo,
-  homepageSections,
-  heroSlot,
+  imageSlotOverrides,
 }: HomeHeroProps) {
+  const locationLine = [
+    businessInfo.locality,
+    businessInfo.district,
+    businessInfo.state,
+  ]
+    .filter(Boolean)
+    .join(", ");
+
   return (
-    <section className="border-b border-[#E6DDD0] bg-[#F5EFE6]">
-      <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 py-12 sm:px-6 md:py-16 lg:grid-cols-12 lg:gap-12 lg:px-8 lg:py-20">
-        <div className="space-y-6 lg:col-span-6">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#D5C8B6] bg-[#FAF6F0] px-3.5 py-1.5 text-xs font-medium text-[#4B5941]">
-            <MapPin className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>
-              {businessInfo.locality}, {businessInfo.district},{" "}
-              {businessInfo.state}
-            </span>
-          </div>
-
-          <div className="space-y-4">
-            <h1 className="font-serif text-4xl font-semibold leading-[1.08] tracking-tight text-[#4A3728] sm:text-5xl lg:text-[3.35rem]">
-              {homepageSections.heroTitle}
-            </h1>
-            <p className="max-w-xl text-base leading-relaxed text-[#5C534B] sm:text-lg">
-              {homepageSections.heroSubtitle}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 pt-1">
-            <Link
-              href="/menu"
-              className={buttonVariants({ variant: "primary", size: "lg" })}
-            >
-              Explore the Menu
-            </Link>
-            <Link
-              href="/dining#reserve-table"
-              className={buttonVariants({ variant: "outline", size: "lg" })}
-            >
-              Reserve a Table
-            </Link>
-            <Link
-              href="/rooms"
-              className={buttonVariants({ variant: "ghost", size: "lg" })}
-            >
-              View AC Stays
-            </Link>
-          </div>
-
-          <dl className="grid grid-cols-1 gap-3 border-t border-[#E6DDD0] pt-6 sm:grid-cols-3">
-            <div className="flex items-start gap-2.5">
-              <UtensilsCrossed
-                className="mt-0.5 h-4 w-4 shrink-0 text-[#A44A3F]"
-                aria-hidden="true"
-              />
-              <div>
-                <dt className="text-sm font-medium text-[#4A3728]">
-                  Signature Kitchen
-                </dt>
-                <dd className="text-xs text-[#5C534B]">
-                  Dum Biryani, Tandoor &amp; multi-cuisine
-                </dd>
-              </div>
+    <section className="relative border-b border-[#4A3728]/15 bg-[#F5EFE6]">
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8 lg:py-18">
+        <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
+          <div className="space-y-6 lg:col-span-6">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#4A3728]/20 bg-[#FAF6F0] px-3.5 py-1.5 text-xs font-medium text-[#4A3728]">
+              <MapPin className="h-3.5 w-3.5 text-[#A44A3F]" aria-hidden="true" />
+              <span>{heroContent.eyebrow || locationLine}</span>
             </div>
 
-            <div className="flex items-start gap-2.5">
-              <Trees
-                className="mt-0.5 h-4 w-4 shrink-0 text-[#4B5941]"
-                aria-hidden="true"
-              />
-              <div>
-                <dt className="text-sm font-medium text-[#4A3728]">
-                  Five Dining Spaces
-                </dt>
-                <dd className="text-xs text-[#5C534B]">
-                  AC halls, cottages &amp; open lawn
-                </dd>
-              </div>
+            <div className="space-y-4">
+              <h1 className="font-serif text-4xl font-semibold leading-[1.08] tracking-tight text-[#4A3728] sm:text-5xl lg:text-[3.5rem]">
+                {heroContent.headline}
+              </h1>
+              <p className="max-w-xl text-base leading-relaxed text-[#2A2A2A]/85 sm:text-lg">
+                {heroContent.subheadline}
+              </p>
             </div>
 
-            <div className="flex items-start gap-2.5">
-              <BedDouble
-                className="mt-0.5 h-4 w-4 shrink-0 text-[#4A3728]"
-                aria-hidden="true"
-              />
-              <div>
-                <dt className="text-sm font-medium text-[#4A3728]">
-                  Family AC Rooms
-                </dt>
-                <dd className="text-xs text-[#5C534B]">
-                  Direct stay enquiries in Tehatta
-                </dd>
+            <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:flex-wrap sm:items-center">
+              <Link
+                href={heroContent.primaryCtaHref || "/menu"}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg bg-[#A44A3F] px-6 py-3 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#8E3E34] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A44A3F]"
+              >
+                <span>{heroContent.primaryCtaLabel || "Explore Menu"}</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+
+              <Link
+                href={heroContent.secondaryCtaHref || "/rooms"}
+                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-lg border border-[#4A3728]/30 bg-[#FAF6F0] px-6 py-3 text-sm font-medium text-[#4A3728] transition-colors hover:bg-[#4A3728]/8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A44A3F]"
+              >
+                <span>
+                  {heroContent.secondaryCtaLabel || "Enquire for Tables & Rooms"}
+                </span>
+              </Link>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 border-t border-[#4A3728]/15 pt-6 sm:grid-cols-3">
+              <div className="rounded-xl border border-[#4A3728]/12 bg-[#FAF6F0] px-4 py-3">
+                <p className="font-serif text-lg font-semibold text-[#4A3728]">
+                  Multi-Cuisine
+                </p>
+                <p className="mt-0.5 text-xs text-[#2A2A2A]/75">
+                  Signature Biryani, Indian, Tandoor, Chinese, Pizza &amp; Burgers
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#4A3728]/12 bg-[#FAF6F0] px-4 py-3">
+                <p className="font-serif text-lg font-semibold text-[#4A3728]">
+                  5 Dining Spaces
+                </p>
+                <p className="mt-0.5 text-xs text-[#2A2A2A]/75">
+                  AC Halls, Indoor Dining, Private Cottages &amp; Garden Lawn
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#4A3728]/12 bg-[#FAF6F0] px-4 py-3">
+                <p className="font-serif text-lg font-semibold text-[#4A3728]">
+                  Lounge &amp; AC Stays
+                </p>
+                <p className="mt-0.5 text-xs text-[#2A2A2A]/75">
+                  Bar &amp; Social Space plus peaceful Family AC Rooms
+                </p>
               </div>
             </div>
-          </dl>
-        </div>
+          </div>
 
-        <div className="lg:col-span-6">
-          <div className="rounded-xl border border-[#D5C8B6] bg-[#FAF6F0] p-2.5 shadow-[0_14px_40px_rgba(74,55,40,0.08)]">
-            <SlotImage
-              slotKey="hero"
-              src={heroSlot.imageUrl}
-              alt={heroSlot.altText}
-              aspectRatio="16:9"
-              priority
-              className="rounded-lg"
-            />
-            <div className="flex flex-wrap items-center justify-between gap-2 px-2 pt-3 pb-1 text-xs text-[#5C534B]">
-              <span className="font-medium text-[#4A3728]">
-                {businessInfo.name} — {businessInfo.locality}
-              </span>
-              <span>
-                {businessInfo.openingHoursSummary ||
-                  "Dining, Lounge & Family Stay Enquiries"}
-              </span>
+          <div className="lg:col-span-6">
+            <div className="overflow-hidden rounded-2xl border border-[#4A3728]/20 bg-[#FAF6F0] p-2.5 sm:p-3.5">
+              <SlotImage
+                slotKey="hero"
+                overrides={imageSlotOverrides}
+                aspectRatio="4:3"
+                priority
+                roundedClassName="rounded-xl"
+              />
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 px-1.5 pb-1 text-xs text-[#2A2A2A]/75">
+                <span className="inline-flex items-center gap-1.5 font-medium text-[#4A3728]">
+                  <Sparkles className="h-3.5 w-3.5 text-[#7B8B6F]" aria-hidden="true" />
+                  <span>{businessInfo.businessName} Hospitality</span>
+                </span>
+                <span>{locationLine}</span>
+              </div>
             </div>
           </div>
         </div>

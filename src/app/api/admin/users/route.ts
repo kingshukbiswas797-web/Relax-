@@ -1,11 +1,11 @@
-import { NextRequest } from "next/server";
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { hashPassword, requireAdminSession } from "@/lib/auth";
+import { created, handleRouteError, ok } from "@/lib/api-response";
+import { hashPassword, requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { logger } from "@/lib/logger";
-import { adminUserCreateSchema } from "@/lib/validators/admin";
+import { createAdminUserSchema } from "@/lib/validators";
 
-const SAFE_ADMIN_USER_SELECT = {
+export const dynamic = "force-dynamic";
+
+const ADMIN_USER_SELECT = {
   id: true,
   name: true,
   email: true,
@@ -16,43 +16,30 @@ const SAFE_ADMIN_USER_SELECT = {
   updatedAt: true,
 } as const;
 
-export async function GET(req: NextRequest) {
+export async function GET(req: Request) {
   try {
-    await requireAdminSession(req, ["ADMIN"]);
+    await requireAuth(req, ["ADMIN"]);
 
     const users = await prisma.adminUser.findMany({
-      orderBy: { createdAt: "asc" },
-      select: SAFE_ADMIN_USER_SELECT,
+      orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+      select: ADMIN_USER_SELECT,
     });
 
-    return apiOk(
-      users.map((u) => ({
-        ...u,
-        lastLoginAt: u.lastLoginAt ? u.lastLoginAt.toISOString() : null,
-        createdAt: u.createdAt.toISOString(),
-        updatedAt: u.updatedAt.toISOString(),
-      }))
-    );
-  } catch (err) {
-    return handleApiError(err);
+    return ok(users);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/admin/users");
   }
 }
 
-export async function POST(req: NextRequest) {
+export async function POST(req: Request) {
   try {
-    const currentAdmin = await requireAdminSession(req, ["ADMIN"]);
+    await requireAuth(req, ["ADMIN"]);
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
+    const body = await req.json();
+    const parsed = createAdminUserSchema.parse(body);
 
-    const parsed = adminUserCreateSchema.parse(rawBody);
-    const passwordHash = hashPassword(parsed.password);
-
-    const created = await prisma.adminUser.create({
+    const passwordHash = await hashPassword(parsed.password);
+    const createdUser = await prisma.adminUser.create({
       data: {
         name: parsed.name,
         email: parsed.email,
@@ -60,26 +47,11 @@ export async function POST(req: NextRequest) {
         role: parsed.role,
         isActive: parsed.isActive,
       },
-      select: SAFE_ADMIN_USER_SELECT,
+      select: ADMIN_USER_SELECT,
     });
 
-    logger.info("Admin user created", {
-      createdUserId: created.id,
-      role: created.role,
-      createdByAdminId: currentAdmin.id,
-    });
-
-    return apiOk(
-      {
-        ...created,
-        lastLoginAt: created.lastLoginAt ? created.lastLoginAt.toISOString() : null,
-        createdAt: created.createdAt.toISOString(),
-        updatedAt: created.updatedAt.toISOString(),
-      },
-      undefined,
-      201
-    );
-  } catch (err) {
-    return handleApiError(err);
+    return created(createdUser);
+  } catch (error) {
+    return handleRouteError(error, "POST /api/admin/users");
   }
 }

@@ -1,56 +1,35 @@
-import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { SESSION_COOKIE_NAME, verifySessionToken } from "@/lib/auth";
 
-const EXEMPT_PATHS = new Set([
-  "/admin/login",
-  "/api/admin/auth/login",
-  "/api/admin/auth/logout",
-]);
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://res.cloudinary.com",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "frame-src 'self' https://www.google.com https://maps.google.com",
+  "frame-ancestors 'self'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
 
-function isExemptPath(pathname: string): boolean {
-  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  return EXEMPT_PATHS.has(normalized);
-}
+export function proxy() {
+  const response = NextResponse.next();
 
-export function proxy(request: NextRequest) {
-  const { pathname } = request.nextUrl;
+  response.headers.set("X-Content-Type-Options", "nosniff");
+  response.headers.set("X-Frame-Options", "SAMEORIGIN");
+  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  response.headers.set(
+    "Permissions-Policy",
+    "camera=(), microphone=(), geolocation=()"
+  );
+  response.headers.set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
 
-  if (isExemptPath(pathname)) {
-    return NextResponse.next();
-  }
-
-  const isAdminApi = pathname.startsWith("/api/admin");
-  const isAdminPage = pathname.startsWith("/admin");
-
-  if (!isAdminApi && !isAdminPage) {
-    return NextResponse.next();
-  }
-
-  const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  const session = token ? verifySessionToken(token) : null;
-
-  if (!session) {
-    if (isAdminApi) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: {
-            code: "UNAUTHORIZED",
-            message: "Authentication required",
-          },
-        },
-        { status: 401 }
-      );
-    }
-
-    const loginUrl = new URL("/admin/login", request.url);
-    return NextResponse.redirect(loginUrl, 302);
-  }
-
-  return NextResponse.next();
+  return response;
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/api/admin/:path*"],
+  matcher: [
+    "/((?!_next/static|_next/image|favicon.ico).*)",
+  ],
 };

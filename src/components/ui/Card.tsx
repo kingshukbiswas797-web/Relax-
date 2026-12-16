@@ -1,78 +1,102 @@
 import * as React from "react";
 
 export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
-  elevated?: boolean;
+  tone?: "warm" | "oat" | "mocha";
 }
 
-export const Card = React.forwardRef<HTMLDivElement, CardProps>(
-  ({ elevated = false, className = "", children, ...props }, ref) => {
-    return (
-      <div
-        ref={ref}
-        className={[
-          "rounded-lg border border-[#E6DDD0] bg-[#FAF6F0] text-[#2A2A2A]",
-          elevated ? "shadow-[0_6px_24px_rgba(74,55,40,0.06)]" : "",
-          className,
-        ]
-          .filter(Boolean)
-          .join(" ")}
-        {...props}
-      >
-        {children}
-      </div>
-    );
-  }
-);
-Card.displayName = "Card";
+const TONE_CLASSES: Record<NonNullable<CardProps["tone"]>, string> = {
+  warm: "bg-[#FAF6F0] text-[#2A2A2A] border border-[#4A3728]/15",
+  oat: "bg-[#F5EFE6] text-[#2A2A2A] border border-[#4A3728]/18",
+  mocha: "bg-[#4A3728] text-[#F5EFE6] border border-[#4A3728]",
+};
 
-export const CardHeader = React.forwardRef<
-  HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className = "", ...props }, ref) => (
-  <div ref={ref} className={`flex flex-col gap-1.5 p-6 ${className}`.trim()} {...props} />
-));
-CardHeader.displayName = "CardHeader";
+export function Card({
+  tone = "warm",
+  className = "",
+  children,
+  ...props
+}: CardProps) {
+  return (
+    <div
+      className={[
+        "rounded-xl",
+        TONE_CLASSES[tone],
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}
 
-export const CardTitle = React.forwardRef<
-  HTMLHeadingElement,
-  React.HTMLAttributes<HTMLHeadingElement>
->(({ className = "", ...props }, ref) => (
-  <h3
-    ref={ref}
-    className={`font-serif text-xl font-semibold leading-snug text-[#4A3728] ${className}`.trim()}
-    {...props}
-  />
-));
-CardTitle.displayName = "CardTitle";
+export function CardHeader({
+  className = "",
+  children,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div className={`px-5 pt-5 pb-3 ${className}`.trim()} {...props}>
+      {children}
+    </div>
+  );
+}
 
-export const CardDescription = React.forwardRef<
-  HTMLParagraphElement,
-  React.HTMLAttributes<HTMLParagraphElement>
->(({ className = "", ...props }, ref) => (
-  <p
-    ref={ref}
-    className={`text-sm leading-relaxed text-[#5C534B] ${className}`.trim()}
-    {...props}
-  />
-));
-CardDescription.displayName = "CardDescription";
+export function CardTitle({
+  className = "",
+  children,
+  ...props
+}: React.HTMLAttributes<HTMLHeadingElement>) {
+  return (
+    <h3
+      className={`font-serif text-xl font-semibold tracking-tight ${className}`.trim()}
+      {...props}
+    >
+      {children}
+    </h3>
+  );
+}
 
-export const CardContent = React.forwardRef<
-  HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className = "", ...props }, ref) => (
-  <div ref={ref} className={`px-6 pb-6 ${className}`.trim()} {...props} />
-));
-CardContent.displayName = "CardContent";
+export function CardDescription({
+  className = "",
+  children,
+  ...props
+}: React.HTMLAttributes<HTMLParagraphElement>) {
+  return (
+    <p
+      className={`mt-1 text-sm leading-relaxed text-[#2A2A2A]/80 ${className}`.trim()}
+      {...props}
+    >
+      {children}
+    </p>
+  );
+}
 
-export const CardFooter = React.forwardRef<
-  HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className = "", ...props }, ref) => (
-  <div
-    ref={ref}
-    className={`flex items-center gap-3 border-t border-[#E6DDD0] px-6 py-4 ${className}`.trim()}
-    {...props}
-  />
-));
-CardFooter.displayName = "CardFooter";
+export function CardContent({
+  className = "",
+  children,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div className={`px-5 py-3 ${className}`.trim()} {...props}>
+      {children}
+    </div>
+  );
+}
+
+export function CardFooter({
+  className = "",
+  children,
+  ...props
+}: React.HTMLAttributes<HTMLDivElement>) {
+  return (
+    <div
+      className={`flex items-center justify-between gap-3 border-t border-[#4A3728]/10 px-5 py-3.5 ${className}`.trim()}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+}

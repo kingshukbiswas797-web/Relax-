@@ -1,81 +1,95 @@
-import * as React from "react";
-
-export interface JsonLdBusinessData {
-  name: string;
-  tagline: string;
-  storySummary: string;
-  addressLine: string;
-  locality: string;
-  district: string;
-  state: string;
-  country: string;
-  postalCode?: string | null;
-  phonePrimary?: string | null;
-  emailPublic?: string | null;
-  openingHoursSummary?: string | null;
-  googleMapsUrl?: string | null;
-  latitude?: number | null;
-  longitude?: number | null;
-}
+import type {
+  PublicBusinessInfo,
+  PublicReviewStats,
+  PublicSocialLink,
+} from "@/components/sections/public-types";
 
 export interface JsonLdProps {
+  businessInfo: PublicBusinessInfo;
   siteUrl: string;
-  businessInfo: JsonLdBusinessData;
-  socialUrls?: string[];
+  socialLinks?: PublicSocialLink[];
+  reviewStats?: PublicReviewStats;
 }
 
-export function JsonLd({ siteUrl, businessInfo, socialUrls = [] }: JsonLdProps) {
-  const normalizedSiteUrl = siteUrl.replace(/\/+$/, "");
-
-  const schema: Record<string, unknown> = {
-    "@context": "https://schema.org",
-    "@type": ["Restaurant", "LodgingBusiness"],
-    name: businessInfo.name,
-    description: businessInfo.storySummary || businessInfo.tagline,
-    url: normalizedSiteUrl,
-    servesCuisine: ["Indian", "Biryani", "Tandoor", "Chinese"],
-    address: {
-      "@type": "PostalAddress",
-      streetAddress: businessInfo.addressLine,
-      addressLocality: businessInfo.locality,
-      addressRegion: businessInfo.state,
-      addressCountry: businessInfo.country || "IN",
-      ...(businessInfo.postalCode ? { postalCode: businessInfo.postalCode } : {}),
-    },
+export function JsonLd({
+  businessInfo,
+  siteUrl,
+  socialLinks = [],
+  reviewStats,
+}: JsonLdProps) {
+  const address: Record<string, string> = {
+    "@type": "PostalAddress",
+    addressLocality: businessInfo.locality || "Tehatta",
+    addressRegion: businessInfo.state || "West Bengal",
+    addressCountry: "IN",
   };
 
-  if (businessInfo.phonePrimary) {
-    schema.telephone = businessInfo.phonePrimary;
+  if (businessInfo.addressLine) {
+    address.streetAddress = businessInfo.addressLine;
   }
-  if (businessInfo.emailPublic) {
-    schema.email = businessInfo.emailPublic;
+  if (businessInfo.postalCode) {
+    address.postalCode = businessInfo.postalCode;
   }
-  if (businessInfo.openingHoursSummary) {
-    schema.openingHours = businessInfo.openingHoursSummary;
+
+  const sameAs = socialLinks
+    .map((l) => l.url)
+    .filter((u): u is string => Boolean(u && u.startsWith("http")));
+
+  const baseEntity: Record<string, unknown> = {
+    "@context": "https://schema.org",
+    "@type": ["Restaurant", "LodgingBusiness"],
+    "@id": `${siteUrl}/#hospitality`,
+    name: businessInfo.businessName || "Relax",
+    url: siteUrl,
+    description:
+      businessInfo.shortIntro ||
+      "Multi-cuisine dining, signature biryani, indoor/cottage/garden spaces, social lounge, and family AC accommodation in Tehatta, West Bengal.",
+    address,
+    servesCuisine: ["Indian", "Tandoor", "Chinese", "Biryani", "Pizza", "Burgers"],
+  };
+
+  if (businessInfo.primaryPhone) {
+    baseEntity.telephone = businessInfo.primaryPhone;
+  }
+  if (businessInfo.publicEmail) {
+    baseEntity.email = businessInfo.publicEmail;
   }
   if (businessInfo.googleMapsUrl) {
-    schema.hasMap = businessInfo.googleMapsUrl;
+    baseEntity.hasMap = businessInfo.googleMapsUrl;
   }
   if (
     typeof businessInfo.latitude === "number" &&
     typeof businessInfo.longitude === "number"
   ) {
-    schema.geo = {
+    baseEntity.geo = {
       "@type": "GeoCoordinates",
       latitude: businessInfo.latitude,
       longitude: businessInfo.longitude,
     };
   }
-  if (socialUrls.length > 0) {
-    schema.sameAs = socialUrls;
+  if (sameAs.length > 0) {
+    baseEntity.sameAs = sameAs;
   }
+  if (
+    reviewStats &&
+    reviewStats.totalApproved > 0 &&
+    reviewStats.averageRating !== null
+  ) {
+    baseEntity.aggregateRating = {
+      "@type": "AggregateRating",
+      ratingValue: reviewStats.averageRating,
+      reviewCount: reviewStats.totalApproved,
+      bestRating: 5,
+      worstRating: 1,
+    };
+  }
+
+  const safeJson = JSON.stringify(baseEntity).replace(/</g, "\\u003c");
 
   return (
     <script
       type="application/ld+json"
-      dangerouslySetInnerHTML={{
-        __html: JSON.stringify(schema).replace(/</g, "\\u003c"),
-      }}
+      dangerouslySetInnerHTML={{ __html: safeJson }}
     />
   );
 }

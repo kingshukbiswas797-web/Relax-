@@ -1,8 +1,5 @@
-export { GalleryBrowser } from "./GalleryBrowser";
-export type { GalleryBrowserProps, GalleryMeta } from "./GalleryBrowser";
-
+export { GalleryBrowser, type GalleryBrowserProps } from "./GalleryBrowser";
 export {
-  GALLERY_CATEGORY_LABELS,
   GalleryLightbox,
+  type GalleryLightboxProps,
 } from "./GalleryLightbox";
-export type { GalleryImageItem, GalleryLightboxProps } from "./GalleryLightbox";

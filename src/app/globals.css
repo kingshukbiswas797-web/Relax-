@@ -1,64 +1,70 @@
 @import "tailwindcss";
 
 @theme {
-  --color-cream: #F5EFE6;
-  --color-cream-card: #FAF6F0;
-  --color-sand: #E6DDD0;
-  --color-sand-dark: #D5C8B6;
   --color-mocha: #4A3728;
-  --color-mocha-dark: #36271C;
+  --color-oat: #F5EFE6;
   --color-rust: #A44A3F;
-  --color-rust-hover: #8B3D33;
   --color-sage: #7B8B6F;
-  --color-sage-text: #4B5941;
   --color-ink: #2A2A2A;
-  --color-ink-muted: #5C534B;
 
-  --font-serif: var(--font-cormorant), "Cormorant Garamond", Georgia, serif;
-  --font-sans: var(--font-dm-sans), "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-serif: "Cormorant Garamond", Georgia, "Times New Roman", serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
-@layer base {
+:root {
+  --color-mocha: #4A3728;
+  --color-oat: #F5EFE6;
+  --color-rust: #A44A3F;
+  --color-sage: #7B8B6F;
+  --color-ink: #2A2A2A;
+  --surface-card: #FAF6F0;
+  --surface-muted: #EDE4D7;
+  --border-subtle: rgba(74, 55, 40, 0.16);
+  --border-strong: rgba(74, 55, 40, 0.32);
+}
+
+@media (prefers-reduced-motion: no-preference) {
   html {
-    background-color: var(--color-cream);
-    color: var(--color-ink);
-    font-family: var(--font-sans);
     scroll-behavior: smooth;
   }
+}
 
-  body {
-    background-color: var(--color-cream);
-    color: var(--color-ink);
-    font-family: var(--font-sans);
-    line-height: 1.6;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    overflow-x: clip;
-  }
+html,
+body {
+  background-color: var(--color-oat);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
 
-  h1,
-  h2,
-  h3,
-  h4 {
-    font-family: var(--font-serif);
-    color: var(--color-mocha);
-    letter-spacing: -0.01em;
-  }
+h1,
+h2,
+h3,
+h4,
+.font-editorial {
+  font-family: var(--font-serif);
+}
 
-  :focus-visible {
-    outline: 2px solid var(--color-rust);
-    outline-offset: 2px;
-  }
+::selection {
+  background-color: rgba(164, 74, 63, 0.18);
+  color: #2A2A2A;
+}
 
-  ::selection {
-    background-color: #A44A3F;
-    color: #FAF6F0;
-  }
+:focus-visible {
+  outline: 2px solid var(--color-rust);
+  outline-offset: 2px;
+}
+
+/* Slot photography remains ungraded and clean without heavy CSS filters */
+.slot-photo-img {
+  filter: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   html {
-    scroll-behavior: auto;
+    scroll-behavior: auto !important;
   }
 
   *,

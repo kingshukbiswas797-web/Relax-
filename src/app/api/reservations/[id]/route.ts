@@ -1,100 +1,73 @@
-import { NextRequest } from "next/server";
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { requireAdminSession } from "@/lib/auth";
-import { formatUtcDateOnly } from "@/lib/booking-engine";
+import { handleRouteError, notFound, ok } from "@/lib/api-response";
+import { requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { logger } from "@/lib/logger";
-import { tableReservationUpdateSchema } from "@/lib/validators/dining";
+import { updateTableReservationSchema } from "@/lib/validators";
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export const dynamic = "force-dynamic";
+
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
+export async function PATCH(req: Request, context: RouteContext) {
   try {
-    const admin = await requireAdminSession(req, ["ADMIN", "STAFF"]);
+    const admin = await requireAuth(req);
     const { id } = await context.params;
-    const reservationId = id.trim();
-    if (!reservationId) {
-      throw new AppError("VALIDATION_ERROR", "Reservation ID is required", 400);
-    }
+    const body = await req.json();
+    const parsed = updateTableReservationSchema.parse(body);
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
+    const existing = await prisma.tableReservationEnquiry.findUnique({
+      where: { id },
+      select: { id: true },
+    });
 
-    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
-      throw new AppError("VALIDATION_ERROR", "Request body must be a JSON object", 400);
-    }
-
-    const parsed = tableReservationUpdateSchema.parse(rawBody);
-    const hasInternalNotes = Object.prototype.hasOwnProperty.call(rawBody, "internalNotes");
-
-    if (parsed.status === undefined && !hasInternalNotes) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        "Provide at least status or internalNotes to update",
-        400
-      );
+    if (!existing) {
+      return notFound("Table reservation enquiry was not found");
     }
 
     const updated = await prisma.tableReservationEnquiry.update({
-      where: { id: reservationId },
+      where: { id: existing.id },
       data: {
         ...(parsed.status !== undefined ? { status: parsed.status } : {}),
-        ...(hasInternalNotes ? { internalNotes: parsed.internalNotes } : {}),
-        handledByAdminId: admin.id,
+        ...(parsed.internalNotes !== undefined
+          ? { internalNotes: parsed.internalNotes }
+          : {}),
+        handledById: admin.id,
       },
-      select: {
-        id: true,
-        referenceCode: true,
-        diningAreaId: true,
-        guestName: true,
-        contactNumber: true,
-        guestEmail: true,
-        preferredDate: true,
-        preferredTime: true,
-        guestsCount: true,
-        additionalRequests: true,
-        status: true,
-        internalNotes: true,
-        handledByAdminId: true,
-        createdAt: true,
-        updatedAt: true,
+      include: {
         diningArea: {
-          select: {
-            id: true,
-            name: true,
-            slug: true,
-            areaType: true,
-          },
+          select: { id: true, name: true, slug: true, areaType: true },
         },
-        handledByAdmin: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            role: true,
-          },
-        },
+        handledBy: { select: { id: true, name: true, email: true } },
       },
     });
 
-    logger.info("Table reservation enquiry updated", {
-      reservationId: updated.id,
-      status: updated.status,
-      adminId: admin.id,
+    return ok(updated);
+  } catch (error) {
+    return handleRouteError(error, "PATCH /api/reservations/[id]");
+  }
+}
+
+export async function DELETE(req: Request, context: RouteContext) {
+  try {
+    await requireAuth(req, ["ADMIN"]);
+    const { id } = await context.params;
+
+    const existing = await prisma.tableReservationEnquiry.findUnique({
+      where: { id },
+      select: { id: true },
     });
 
-    return apiOk({
-      ...updated,
-      preferredDate: formatUtcDateOnly(updated.preferredDate),
-      createdAt: updated.createdAt.toISOString(),
-      updatedAt: updated.updatedAt.toISOString(),
+    if (!existing) {
+      return notFound("Table reservation enquiry was not found");
+    }
+
+    await prisma.tableReservationEnquiry.delete({
+      where: { id: existing.id },
     });
-  } catch (err) {
-    return handleApiError(err);
+
+    return ok({ id: existing.id, deleted: true });
+  } catch (error) {
+    return handleRouteError(error, "DELETE /api/reservations/[id]");
   }
 }

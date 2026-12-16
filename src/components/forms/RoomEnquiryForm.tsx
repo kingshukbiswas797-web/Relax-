@@ -1,363 +1,176 @@
 "use client";
 
 import * as React from "react";
+import { AlertCircle, CheckCircle2, Clock } from "lucide-react";
+import { Button, Input, Select, Textarea, useToast } from "@/components/ui";
+import type { PublicRoom } from "@/components/sections/public-types";
 import {
-  AlertCircle,
-  CalendarCheck2,
-  CalendarSearch,
-  CheckCircle2,
-  Users,
-} from "lucide-react";
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  FormErrorSummary,
-  Input,
-  Select,
-  Textarea,
-  useToast,
-} from "@/components/ui";
-import {
-  addDaysToDateOnly,
-  diffDaysDateOnly,
-  type FieldErrorItem,
-  getTodayIstDateString,
-  isValidEmailAddress,
-  isValidPhoneNumber,
-  parseApiErrorResponse,
-} from "./form-utils";
-
-export interface RoomOption {
-  id: string;
-  name: string;
-  slug: string;
-  isAc: boolean;
-  maxOccupancy: number | null;
-  pricePerNight: number | null;
-  priceNote: string | null;
-}
+  addDaysIso,
+  getTodayIstIso,
+  isValidClientEmail,
+  isValidClientPhone,
+  parseApiError,
+} from "@/components/forms/form-utils";
 
 export interface RoomEnquiryFormProps {
-  rooms: RoomOption[];
-  initialRoomId?: string | null;
-}
-
-interface AvailabilityState {
-  status: "idle" | "loading" | "available" | "unavailable" | "error";
-  message?: string;
-  blockedDates?: string[];
-  checkedKey?: string;
-}
-
-interface RoomEnquirySuccessData {
-  referenceCode: string;
-  status: string;
-  roomId: string | null;
-  checkInDate: string;
-  checkOutDate: string;
-  guestsCount: number;
-}
-
-const SELECT_ROOM_EVENT = "relax:select-room-enquiry";
-
-export function SelectRoomForEnquiryButton({
-  roomId,
-  roomName,
-  variant = "outline",
-}: {
-  roomId: string;
-  roomName: string;
-  variant?: "primary" | "secondary" | "outline";
-}) {
-  return (
-    <Button
-      type="button"
-      variant={variant}
-      size="md"
-      onClick={() => {
-        window.dispatchEvent(
-          new CustomEvent(SELECT_ROOM_EVENT, {
-            detail: { id: roomId },
-          })
-        );
-        const section = document.getElementById("room-enquiry");
-        if (section) {
-          section.scrollIntoView({ behavior: "smooth", block: "start" });
-        }
-        window.setTimeout(() => {
-          const selectEl = document.getElementById("room-roomId");
-          selectEl?.focus({ preventScroll: true });
-        }, 250);
-      }}
-      aria-label={`Check dates and enquire for ${roomName}`}
-    >
-      Check Dates &amp; Enquire
-    </Button>
-  );
+  rooms: PublicRoom[];
+  initialRoomId?: string;
+  initialCheckIn?: string;
+  initialCheckOut?: string;
 }
 
 export function RoomEnquiryForm({
   rooms,
-  initialRoomId = null,
+  initialRoomId = "",
+  initialCheckIn,
+  initialCheckOut,
 }: RoomEnquiryFormProps) {
-  const { showToast } = useToast();
-  const todayIst = React.useMemo(() => getTodayIstDateString(), []);
-  const tomorrowIst = React.useMemo(
-    () => addDaysToDateOnly(todayIst, 1),
-    [todayIst]
-  );
-  const summaryRef = React.useRef<HTMLDivElement>(null);
+  const { pushToast } = useToast();
+  const [todayIso] = React.useState<string>(() => getTodayIstIso());
+  const defaultCheckIn = initialCheckIn || todayIso;
+  const defaultCheckOut = initialCheckOut || addDaysIso(defaultCheckIn, 1);
 
-  const [roomId, setRoomId] = React.useState<string>(
-    initialRoomId ?? (rooms[0]?.id || "")
-  );
+  const [roomOverride, setRoomOverride] = React.useState<{
+    base: string;
+    value: string;
+  } | null>(null);
+  const [checkInOverride, setCheckInOverride] = React.useState<{
+    base: string;
+    value: string;
+  } | null>(null);
+  const [checkOutOverride, setCheckOutOverride] = React.useState<{
+    base: string;
+    value: string;
+  } | null>(null);
+
+  const roomId =
+    roomOverride && roomOverride.base === initialRoomId
+      ? roomOverride.value
+      : initialRoomId;
+  const checkInDate =
+    checkInOverride && checkInOverride.base === defaultCheckIn
+      ? checkInOverride.value
+      : defaultCheckIn;
+  const checkOutDate =
+    checkOutOverride && checkOutOverride.base === defaultCheckOut
+      ? checkOutOverride.value
+      : defaultCheckOut;
+
+  const setRoomId = (nextValue: string) =>
+    setRoomOverride({ base: initialRoomId, value: nextValue });
+  const setCheckInDate = (nextValue: string) =>
+    setCheckInOverride({ base: defaultCheckIn, value: nextValue });
+  const setCheckOutDate = (nextValue: string) =>
+    setCheckOutOverride({ base: defaultCheckOut, value: nextValue });
+
   const [guestName, setGuestName] = React.useState("");
-  const [contactNumber, setContactNumber] = React.useState("");
+  const [guestPhone, setGuestPhone] = React.useState("");
   const [guestEmail, setGuestEmail] = React.useState("");
-  const [checkInDate, setCheckInDate] = React.useState(todayIst);
-  const [checkOutDate, setCheckOutDate] = React.useState(tomorrowIst);
-  const [guestsCount, setGuestsCount] = React.useState("2");
-  const [specialRequirements, setSpecialRequirements] = React.useState("");
+  const [adultsCount, setAdultsCount] = React.useState("2");
+  const [childrenCount, setChildrenCount] = React.useState("0");
+  const [roomsRequested, setRoomsRequested] = React.useState("1");
+  const [specialRequests, setSpecialRequests] = React.useState("");
 
-  const [availability, setAvailability] = React.useState<AvailabilityState>({
-    status: "idle",
-  });
+  const [submitting, setSubmitting] = React.useState(false);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
-  const [formErrors, setFormErrors] = React.useState<FieldErrorItem[]>([]);
-  const [isSubmitting, setIsSubmitting] = React.useState(false);
-  const [submittedData, setSubmittedData] =
-    React.useState<RoomEnquirySuccessData | null>(null);
-
-  React.useEffect(() => {
-    function handleSelectRoom(event: Event) {
-      const custom = event as CustomEvent<{ id?: string }>;
-      if (custom.detail?.id) {
-        setRoomId(custom.detail.id);
-        setAvailability({ status: "idle" });
-        setSubmittedData(null);
-      }
-    }
-    window.addEventListener(SELECT_ROOM_EVENT, handleSelectRoom);
-    return () => {
-      window.removeEventListener(SELECT_ROOM_EVENT, handleSelectRoom);
-    };
-  }, []);
+  const [bannerError, setBannerError] = React.useState<{
+    status: number;
+    code: string;
+    message: string;
+  } | null>(null);
+  const [submittedRef, setSubmittedRef] = React.useState<{
+    enquiryReference: string;
+    checkInDate: string;
+    checkOutDate: string;
+    roomsRequested: number;
+    roomName?: string;
+  } | null>(null);
 
   const selectedRoom = React.useMemo(
     () => rooms.find((r) => r.id === roomId) ?? null,
     [rooms, roomId]
   );
 
-  const roomOptions = React.useMemo(
-    () => [
-      { value: "", label: "Flexible — Any available AC family room" },
-      ...rooms.map((room) => ({
-        value: room.id,
-        label: room.isAc ? `${room.name} (AC)` : room.name,
-      })),
-    ],
-    [rooms]
-  );
-
-  function focusErrorSummary() {
-    window.setTimeout(() => {
-      summaryRef.current?.focus();
-    }, 20);
-  }
-
-  function validateDateRange(): {
-    valid: boolean;
-    errors: Record<string, string>;
-    summary: FieldErrorItem[];
-  } {
+  function validateClient(): Record<string, string> {
     const errors: Record<string, string> = {};
-    const summary: FieldErrorItem[] = [];
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(checkInDate)) {
-      const msg = "Please choose a valid check-in date.";
-      errors.checkInDate = msg;
-      summary.push({ field: "room-checkInDate", message: msg });
-    } else if (checkInDate < todayIst) {
-      const msg = "Check-in date cannot be in the past.";
-      errors.checkInDate = msg;
-      summary.push({ field: "room-checkInDate", message: msg });
-    }
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(checkOutDate)) {
-      const msg = "Please choose a valid check-out date.";
-      errors.checkOutDate = msg;
-      summary.push({ field: "room-checkOutDate", message: msg });
-    } else if (/^\d{4}-\d{2}-\d{2}$/.test(checkInDate)) {
-      const nights = diffDaysDateOnly(checkInDate, checkOutDate);
-      if (nights <= 0) {
-        const msg = "Check-out date must be after check-in date.";
-        errors.checkOutDate = msg;
-        summary.push({ field: "room-checkOutDate", message: msg });
-      } else if (nights > 30) {
-        const msg = "Stay enquiries are limited to 30 nights per request.";
-        errors.checkOutDate = msg;
-        summary.push({ field: "room-checkOutDate", message: msg });
-      }
-    }
-
-    return { valid: summary.length === 0, errors, summary };
-  }
-
-  async function handleCheckAvailability() {
-    setFieldErrors((prev) => {
-      const copy = { ...prev };
-      delete copy.checkInDate;
-      delete copy.checkOutDate;
-      delete copy.roomId;
-      return copy;
-    });
-
-    if (!roomId) {
-      const msg = "Please select a specific room category to check calendar availability.";
-      setFieldErrors((prev) => ({ ...prev, roomId: msg }));
-      setAvailability({ status: "error", message: msg });
-      return;
-    }
-
-    const dateCheck = validateDateRange();
-    if (!dateCheck.valid) {
-      setFieldErrors((prev) => ({ ...prev, ...dateCheck.errors }));
-      setAvailability({
-        status: "error",
-        message: dateCheck.summary[0]?.message ?? "Please review your dates.",
-      });
-      return;
-    }
-
-    const checkedKey = `${roomId}:${checkInDate}:${checkOutDate}`;
-    setAvailability({ status: "loading", checkedKey });
-
-    try {
-      const params = new URLSearchParams({
-        checkIn: checkInDate,
-        checkOut: checkOutDate,
-      });
-      const response = await fetch(
-        `/api/rooms/${encodeURIComponent(roomId)}/availability?${params.toString()}`
-      );
-      const json = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        data?: { available: boolean; reason?: string; blockedDates?: string[] };
-      } | null;
-
-      if (!response.ok || !json?.ok || !json.data) {
-        const parsedErr = parseApiErrorResponse(
-          json,
-          "Could not check room availability right now."
-        );
-        setAvailability({
-          status: "error",
-          message: parsedErr.message,
-          checkedKey,
-        });
-        return;
-      }
-
-      if (json.data.available) {
-        setAvailability({
-          status: "available",
-          message:
-            "Dates are open for enquiry. Submit your details below and Relax staff will confirm.",
-          blockedDates: [],
-          checkedKey,
-        });
-      } else {
-        setAvailability({
-          status: "unavailable",
-          message:
-            json.data.reason ||
-            "Selected dates include unavailable or booked nights.",
-          blockedDates: json.data.blockedDates ?? [],
-          checkedKey,
-        });
-      }
-    } catch {
-      setAvailability({
-        status: "error",
-        message: "Network error while checking availability. Please try again.",
-        checkedKey,
-      });
-    }
-  }
-
-  function validateForm(): {
-    valid: boolean;
-    nextFieldErrors: Record<string, string>;
-    nextSummary: FieldErrorItem[];
-  } {
-    const nextFieldErrors: Record<string, string> = {};
-    const nextSummary: FieldErrorItem[] = [];
-
     if (guestName.trim().length < 2) {
-      const msg = "Guest name must be at least 2 characters.";
-      nextFieldErrors.guestName = msg;
-      nextSummary.push({ field: "room-guestName", message: msg });
+      errors.guestName = "Please enter your full name (at least 2 characters).";
+    }
+    if (!isValidClientPhone(guestPhone)) {
+      errors.guestPhone = "Please enter a valid 10 to 15 digit phone number.";
+    }
+    if (guestEmail.trim() && !isValidClientEmail(guestEmail)) {
+      errors.guestEmail = "Please enter a valid email address.";
+    }
+    if (!checkInDate || checkInDate < todayIso) {
+      errors.checkInDate = "Check-in date cannot be in the past.";
+    }
+    if (!checkOutDate || checkOutDate <= checkInDate) {
+      errors.checkOutDate = "Check-out date must be after check-in date.";
+    } else {
+      const start = new Date(`${checkInDate}T00:00:00Z`).getTime();
+      const end = new Date(`${checkOutDate}T00:00:00Z`).getTime();
+      const nights = Math.round((end - start) / (24 * 60 * 60 * 1000));
+      if (nights > 30) {
+        errors.checkOutDate = "Stay enquiries are limited to 30 nights per request.";
+      }
     }
 
-    if (!isValidPhoneNumber(contactNumber)) {
-      const msg = "Please enter a valid 10 to 15 digit contact number.";
-      nextFieldErrors.contactNumber = msg;
-      nextSummary.push({ field: "room-contactNumber", message: msg });
+    const adults = Number.parseInt(adultsCount, 10);
+    const children = Number.parseInt(childrenCount, 10);
+    const reqRooms = Number.parseInt(roomsRequested, 10);
+
+    if (!Number.isFinite(adults) || adults < 1 || adults > 40) {
+      errors.adultsCount = "At least 1 adult is required (max 40).";
+    }
+    if (!Number.isFinite(children) || children < 0 || children > 40) {
+      errors.childrenCount = "Children count must be 0 or higher.";
+    }
+    if (!Number.isFinite(reqRooms) || reqRooms < 1 || reqRooms > 20) {
+      errors.roomsRequested = "Rooms requested must be between 1 and 20.";
     }
 
-    if (guestEmail.trim() && !isValidEmailAddress(guestEmail)) {
-      const msg = "Please enter a valid email address.";
-      nextFieldErrors.guestEmail = msg;
-      nextSummary.push({ field: "room-guestEmail", message: msg });
+    if (selectedRoom && Object.keys(errors).length === 0) {
+      if (selectedRoom.totalUnits !== null && reqRooms > selectedRoom.totalUnits) {
+        errors.roomsRequested = `Only ${selectedRoom.totalUnits} unit(s) configured for ${selectedRoom.name}.`;
+      }
+      if (
+        selectedRoom.maxAdults !== null &&
+        adults > selectedRoom.maxAdults * reqRooms
+      ) {
+        errors.adultsCount = `Max ${selectedRoom.maxAdults * reqRooms} adults for ${reqRooms} room(s).`;
+      }
+      if (
+        selectedRoom.maxChildren !== null &&
+        children > selectedRoom.maxChildren * reqRooms
+      ) {
+        errors.childrenCount = `Max ${selectedRoom.maxChildren * reqRooms} children for ${reqRooms} room(s).`;
+      }
+      if (
+        selectedRoom.maxOccupancy !== null &&
+        adults + children > selectedRoom.maxOccupancy * reqRooms
+      ) {
+        errors.adultsCount = `Total guests cannot exceed ${selectedRoom.maxOccupancy * reqRooms} for ${reqRooms} room(s).`;
+      }
     }
 
-    const dateCheck = validateDateRange();
-    if (!dateCheck.valid) {
-      Object.assign(nextFieldErrors, dateCheck.errors);
-      nextSummary.push(...dateCheck.summary);
-    }
-
-    const parsedGuests = Number(guestsCount);
-    if (!Number.isInteger(parsedGuests) || parsedGuests < 1 || parsedGuests > 30) {
-      const msg = "Please enter between 1 and 30 guests.";
-      nextFieldErrors.guestsCount = msg;
-      nextSummary.push({ field: "room-guestsCount", message: msg });
-    } else if (
-      selectedRoom?.maxOccupancy !== null &&
-      selectedRoom?.maxOccupancy !== undefined &&
-      parsedGuests > selectedRoom.maxOccupancy
-    ) {
-      const msg = `${selectedRoom.name} accommodates up to ${selectedRoom.maxOccupancy} guests.`;
-      nextFieldErrors.guestsCount = msg;
-      nextSummary.push({ field: "room-guestsCount", message: msg });
-    }
-
-    return {
-      valid: nextSummary.length === 0,
-      nextFieldErrors,
-      nextSummary,
-    };
+    return errors;
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setFieldErrors({});
-    setFormErrors([]);
+    setBannerError(null);
+    setSubmittedRef(null);
 
-    const check = validateForm();
-    if (!check.valid) {
-      setFieldErrors(check.nextFieldErrors);
-      setFormErrors(check.nextSummary);
-      focusErrorSummary();
+    const clientErrors = validateClient();
+    if (Object.keys(clientErrors).length > 0) {
+      setFieldErrors(clientErrors);
       return;
     }
 
-    setIsSubmitting(true);
+    setFieldErrors({});
+    setSubmitting(true);
+
     try {
       const response = await fetch("/api/room-enquiries", {
         method: "POST",
@@ -365,374 +178,273 @@ export function RoomEnquiryForm({
         body: JSON.stringify({
           roomId: roomId || null,
           guestName: guestName.trim(),
-          contactNumber: contactNumber.trim(),
+          guestPhone: guestPhone.trim(),
           guestEmail: guestEmail.trim() || null,
           checkInDate,
           checkOutDate,
-          guestsCount: Number(guestsCount),
-          specialRequirements: specialRequirements.trim() || null,
+          adultsCount: Number.parseInt(adultsCount, 10),
+          childrenCount: Number.parseInt(childrenCount, 10),
+          roomsRequested: Number.parseInt(roomsRequested, 10),
+          specialRequests: specialRequests.trim() || null,
         }),
       });
 
-      const json = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-        data?: RoomEnquirySuccessData;
-      } | null;
+      const payload = await response.json().catch(() => null);
 
-      if (!response.ok || !json?.ok || !json.data) {
-        const parsedErr = parseApiErrorResponse(
-          json,
-          "Unable to submit your room booking enquiry right now."
+      if (!response.ok || !payload?.success) {
+        const parsed = parseApiError(
+          response.status,
+          payload,
+          "Could not submit your room enquiry."
         );
-
-        const mappedFields: Record<string, string> = {};
-        const summaryList: FieldErrorItem[] = [];
-
-        const fieldIdMap: Record<string, string> = {
-          roomId: "room-roomId",
-          guestName: "room-guestName",
-          contactNumber: "room-contactNumber",
-          guestEmail: "room-guestEmail",
-          checkInDate: "room-checkInDate",
-          checkOutDate: "room-checkOutDate",
-          guestsCount: "room-guestsCount",
-          specialRequirements: "room-specialRequirements",
-        };
-
-        for (const [key, msg] of Object.entries(parsedErr.fieldErrors)) {
-          mappedFields[key] = msg;
-          summaryList.push({ field: fieldIdMap[key], message: msg });
-        }
-
-        if (parsedErr.code === "DATES_UNAVAILABLE") {
-          setAvailability({
-            status: "unavailable",
-            message: parsedErr.message,
-            blockedDates: parsedErr.blockedDates,
-          });
-        }
-
-        if (summaryList.length === 0) {
-          const detailSuffix =
-            parsedErr.blockedDates.length > 0
-              ? ` (Unavailable nights: ${parsedErr.blockedDates.join(", ")})`
-              : "";
-          summaryList.push({
-            message: `${parsedErr.message}${detailSuffix}`,
-          });
-        }
-
-        setFieldErrors(mappedFields);
-        setFormErrors(summaryList);
-        focusErrorSummary();
-        showToast({
-          variant: "error",
+        setFieldErrors(parsed.fieldErrors);
+        setBannerError({
+          status: parsed.status,
+          code: parsed.code,
+          message: parsed.message,
+        });
+        pushToast({
+          tone: "error",
           title:
-            response.status === 409
-              ? "Room enquiry could not be accepted"
-              : "Please review your enquiry",
-          description: parsedErr.message,
+            parsed.status === 409
+              ? parsed.code === "ROOM_UNAVAILABLE"
+                ? "Selected dates are unavailable"
+                : "Duplicate enquiry detected"
+              : parsed.status === 429
+              ? "Submission limit reached"
+              : "Room enquiry could not be sent",
+          description: parsed.message,
         });
         return;
       }
 
-      setSubmittedData(json.data);
-      setGuestName("");
-      setContactNumber("");
-      setGuestEmail("");
-      setSpecialRequirements("");
-      showToast({
-        variant: "success",
-        title: "Room booking enquiry received",
-        description: `Reference ${json.data.referenceCode} — Pending confirmation by Relax staff.`,
+      const data = payload.data as {
+        enquiryReference: string;
+        checkInDate: string;
+        checkOutDate: string;
+        roomsRequested: number;
+      };
+
+      setSubmittedRef({
+        enquiryReference: data.enquiryReference,
+        checkInDate: data.checkInDate,
+        checkOutDate: data.checkOutDate,
+        roomsRequested: data.roomsRequested,
+        roomName: selectedRoom?.name,
       });
+
+      pushToast({
+        tone: "success",
+        title: `Enquiry received (Ref: ${data.enquiryReference})`,
+        description: "Pending confirmation by our Tehatta accommodation desk.",
+      });
+
+      setSpecialRequests("");
     } catch {
-      const msg = "Network error while submitting enquiry. Please try again.";
-      setFormErrors([{ message: msg }]);
-      focusErrorSummary();
-      showToast({
-        variant: "error",
-        title: "Connection issue",
-        description: msg,
+      setBannerError({
+        status: 0,
+        code: "NETWORK_ERROR",
+        message: "Network error while sending your room enquiry. Please try again.",
       });
     } finally {
-      setIsSubmitting(false);
+      setSubmitting(false);
     }
   }
 
-  if (submittedData) {
-    const chosenRoom = rooms.find((r) => r.id === submittedData.roomId);
-    return (
-      <Card elevated className="border-[#7B8B6F]">
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-[#4B5941]">
-              <CheckCircle2 className="h-6 w-6 shrink-0" aria-hidden="true" />
-              <CardTitle className="text-2xl">
-                Enquiry received — Pending confirmation by Relax staff
-              </CardTitle>
-            </div>
-            <Badge variant="pending">Pending Confirmation</Badge>
-          </div>
-          <CardDescription>
-            Your room booking enquiry has been logged. Stay dates are confirmed only
-            after our front-desk team verifies availability and contacts you directly.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5">
-          <div className="rounded-md border border-[#D5C8B6] bg-[#F5EFE6] p-4">
-            <p className="text-xs font-medium text-[#5C534B]">Reference Code</p>
-            <p className="mt-1 font-mono text-lg font-semibold tracking-wide text-[#4A3728]">
-              {submittedData.referenceCode}
-            </p>
-          </div>
-
-          <dl className="grid gap-3 text-sm sm:grid-cols-2">
-            <div>
-              <dt className="text-xs text-[#5C534B]">Room Preference</dt>
-              <dd className="font-medium text-[#4A3728]">
-                {chosenRoom ? chosenRoom.name : "Any available AC room"}
-              </dd>
-            </div>
-            <div className="flex items-center gap-2 text-[#4A3728]">
-              <Users className="h-4 w-4 text-[#A44A3F]" aria-hidden="true" />
-              <div>
-                <dt className="text-xs text-[#5C534B]">Guests</dt>
-                <dd className="font-medium">{submittedData.guestsCount} guests</dd>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 text-[#4A3728]">
-              <CalendarCheck2 className="h-4 w-4 text-[#A44A3F]" aria-hidden="true" />
-              <div>
-                <dt className="text-xs text-[#5C534B]">Check-in</dt>
-                <dd className="font-medium">{submittedData.checkInDate}</dd>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 text-[#4A3728]">
-              <CalendarCheck2 className="h-4 w-4 text-[#A44A3F]" aria-hidden="true" />
-              <div>
-                <dt className="text-xs text-[#5C534B]">Check-out</dt>
-                <dd className="font-medium">{submittedData.checkOutDate}</dd>
-              </div>
-            </div>
-          </dl>
-
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setSubmittedData(null)}
-          >
-            Submit Another Room Enquiry
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
   return (
-    <Card elevated>
-      <CardHeader>
-        <CardTitle className="text-2xl">
-          Check Availability &amp; Room Booking Enquiry
-        </CardTitle>
-        <CardDescription>
-          Check calendar availability for your stay dates and send an enquiry. Relax
-          staff review and confirm every booking personally.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} noValidate className="space-y-5">
-          <FormErrorSummary errors={formErrors} summaryRef={summaryRef} />
-
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Select
-              id="room-roomId"
-              label="Room Category"
-              value={roomId}
-              onChange={(e) => {
-                setRoomId(e.target.value);
-                setAvailability({ status: "idle" });
-              }}
-              options={roomOptions}
-              error={fieldErrors.roomId}
-              wrapperClassName="sm:col-span-2"
+    <form onSubmit={handleSubmit} noValidate className="space-y-5">
+      {submittedRef ? (
+        <div
+          role="status"
+          className="rounded-xl border border-[#7B8B6F] bg-[#7B8B6F]/14 p-4 text-sm text-[#2A2A2A]"
+        >
+          <div className="flex items-start gap-3">
+            <CheckCircle2
+              className="mt-0.5 h-5 w-5 shrink-0 text-[#4A3728]"
+              aria-hidden="true"
             />
-
-            <Input
-              id="room-checkInDate"
-              type="date"
-              label="Check-in Date"
-              required
-              min={todayIst}
-              value={checkInDate}
-              onChange={(e) => {
-                const nextIn = e.target.value;
-                setCheckInDate(nextIn);
-                if (nextIn && checkOutDate <= nextIn) {
-                  setCheckOutDate(addDaysToDateOnly(nextIn, 1));
-                }
-                setAvailability({ status: "idle" });
-              }}
-              error={fieldErrors.checkInDate}
-            />
-
-            <Input
-              id="room-checkOutDate"
-              type="date"
-              label="Check-out Date"
-              required
-              min={addDaysToDateOnly(checkInDate || todayIst, 1)}
-              value={checkOutDate}
-              onChange={(e) => {
-                setCheckOutDate(e.target.value);
-                setAvailability({ status: "idle" });
-              }}
-              error={fieldErrors.checkOutDate}
-            />
-          </div>
-
-          <div className="rounded-lg border border-[#E6DDD0] bg-[#F5EFE6] p-4 space-y-3">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-0.5">
-                <p className="text-sm font-semibold text-[#4A3728]">
-                  Live Date-Range Availability Check
-                </p>
-                <p className="text-xs text-[#5C534B]">
-                  Verify whether the selected room has any booked or blocked nights.
-                </p>
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="md"
-                onClick={handleCheckAvailability}
-                isLoading={availability.status === "loading"}
-                loadingText="Checking..."
-              >
-                <CalendarSearch className="h-4 w-4" aria-hidden="true" />
-                <span>Check Availability</span>
-              </Button>
+            <div className="space-y-1">
+              <p className="font-semibold text-[#4A3728]">
+                Enquiry received (Ref: {submittedRef.enquiryReference}) — pending team confirmation
+              </p>
+              <p className="text-xs leading-relaxed text-[#2A2A2A]/85">
+                Stay enquiry logged for {submittedRef.roomsRequested} room
+                {submittedRef.roomsRequested === 1 ? "" : "s"} (
+                {submittedRef.checkInDate} to {submittedRef.checkOutDate})
+                {submittedRef.roomName ? ` — ${submittedRef.roomName}` : ""}. Our
+                hospitality desk will verify availability, share applicable
+                tariffs, and confirm directly with you.
+              </p>
             </div>
-
-            {availability.status === "available" && (
-              <div
-                role="status"
-                aria-live="polite"
-                className="flex items-start gap-2.5 rounded-md border border-[#B6C7A8] bg-[#E8EDE4] px-3.5 py-2.5 text-sm text-[#3E5232]"
-              >
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{availability.message}</span>
-              </div>
-            )}
-
-            {availability.status === "unavailable" && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-md border border-[#E0B7B1] bg-[#F8EAE8] px-3.5 py-2.5 text-sm text-[#8B3D33]"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <div className="space-y-1">
-                  <p className="font-medium">{availability.message}</p>
-                  {availability.blockedDates && availability.blockedDates.length > 0 && (
-                    <p className="text-xs">
-                      Blocked dates: {availability.blockedDates.join(", ")}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {availability.status === "error" && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-md border border-[#E0B7B1] bg-[#F8EAE8] px-3.5 py-2.5 text-sm text-[#8B3D33]"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>{availability.message}</span>
-              </div>
-            )}
           </div>
+        </div>
+      ) : null}
 
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Input
-              id="room-guestName"
-              label="Guest Name"
-              required
-              autoComplete="name"
-              placeholder="e.g., Subhajit Sen"
-              value={guestName}
-              onChange={(e) => setGuestName(e.target.value)}
-              error={fieldErrors.guestName}
-            />
-
-            <Input
-              id="room-contactNumber"
-              type="tel"
-              label="Phone Number"
-              required
-              autoComplete="tel"
-              placeholder="e.g., +91 98765 43210"
-              helperText="10 to 15 digit mobile or phone number"
-              value={contactNumber}
-              onChange={(e) => setContactNumber(e.target.value)}
-              error={fieldErrors.contactNumber}
-            />
-
-            <Input
-              id="room-guestEmail"
-              type="email"
-              label="Email Address (Optional)"
-              autoComplete="email"
-              placeholder="you@example.com"
-              value={guestEmail}
-              onChange={(e) => setGuestEmail(e.target.value)}
-              error={fieldErrors.guestEmail}
-            />
-
-            <Input
-              id="room-guestsCount"
-              type="number"
-              label="Number of Guests"
-              required
-              min={1}
-              max={selectedRoom?.maxOccupancy ?? 30}
-              helperText={
-                selectedRoom?.maxOccupancy
-                  ? `Up to ${selectedRoom.maxOccupancy} guests for ${selectedRoom.name}`
-                  : "Adults and children staying"
-              }
-              value={guestsCount}
-              onChange={(e) => setGuestsCount(e.target.value)}
-              error={fieldErrors.guestsCount}
-            />
+      {bannerError ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-[#A44A3F] bg-[#A44A3F]/10 p-4 text-sm text-[#2A2A2A]"
+        >
+          <div className="flex items-start gap-3">
+            {bannerError.status === 429 ? (
+              <Clock className="mt-0.5 h-5 w-5 shrink-0 text-[#A44A3F]" aria-hidden="true" />
+            ) : (
+              <AlertCircle
+                className="mt-0.5 h-5 w-5 shrink-0 text-[#A44A3F]"
+                aria-hidden="true"
+              />
+            )}
+            <div className="space-y-1">
+              <p className="font-semibold text-[#A44A3F]">
+                {bannerError.status === 409
+                  ? bannerError.code === "ROOM_UNAVAILABLE"
+                    ? "Selected Dates Unavailable"
+                    : "Duplicate Room Enquiry"
+                  : bannerError.status === 429
+                  ? "Please Pause Before Retrying"
+                  : "Please Review Your Stay Enquiry"}
+              </p>
+              <p className="text-xs leading-relaxed text-[#2A2A2A]/90">
+                {bannerError.message}
+              </p>
+            </div>
           </div>
+        </div>
+      ) : null}
 
-          <Textarea
-            id="room-specialRequirements"
-            label="Special Requirements (Optional)"
-            placeholder="Share arrival time estimates, extra bedding queries, or family stay notes."
-            value={specialRequirements}
-            onChange={(e) => setSpecialRequirements(e.target.value)}
-            error={fieldErrors.specialRequirements}
-          />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input
+          label="Guest Name"
+          name="guestName"
+          required
+          autoComplete="name"
+          placeholder="Your full name"
+          value={guestName}
+          onChange={(e) => setGuestName(e.target.value)}
+          error={fieldErrors.guestName}
+        />
+        <Input
+          label="Phone Number"
+          name="guestPhone"
+          type="tel"
+          required
+          autoComplete="tel"
+          placeholder="10-digit mobile number"
+          value={guestPhone}
+          onChange={(e) => setGuestPhone(e.target.value)}
+          error={fieldErrors.guestPhone}
+        />
+      </div>
 
-          <div className="flex flex-col gap-3 border-t border-[#E6DDD0] pt-4 sm:flex-row sm:items-center sm:justify-between">
-            <p className="text-xs text-[#5C534B]">
-              Enquiries are marked pending until confirmed by Relax staff. Tariff &amp;
-              room allocation are confirmed directly.
-            </p>
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              isLoading={isSubmitting}
-              loadingText="Submitting enquiry..."
-            >
-              Submit Room Enquiry
-            </Button>
-          </div>
-        </form>
-      </CardContent>
-    </Card>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input
+          label="Email Address (Optional)"
+          name="guestEmail"
+          type="email"
+          autoComplete="email"
+          placeholder="you@example.com"
+          value={guestEmail}
+          onChange={(e) => setGuestEmail(e.target.value)}
+          error={fieldErrors.guestEmail}
+        />
+        <Select
+          label="Preferred Room Category"
+          name="roomId"
+          value={roomId}
+          onChange={(e) => setRoomId(e.target.value)}
+          error={fieldErrors.roomId}
+          options={[
+            { value: "", label: "Any suitable AC family room" },
+            ...rooms.map((room) => ({
+              value: room.id,
+              label: room.name,
+            })),
+          ]}
+        />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input
+          label="Check-in Date"
+          name="checkInDate"
+          type="date"
+          required
+          min={todayIso}
+          value={checkInDate}
+          onChange={(e) => {
+            const nextIn = e.target.value;
+            setCheckInDate(nextIn);
+            if (nextIn && checkOutDate <= nextIn) {
+              setCheckOutDate(addDaysIso(nextIn, 1));
+            }
+          }}
+          error={fieldErrors.checkInDate}
+        />
+        <Input
+          label="Check-out Date"
+          name="checkOutDate"
+          type="date"
+          required
+          min={addDaysIso(checkInDate || todayIso, 1)}
+          value={checkOutDate}
+          onChange={(e) => setCheckOutDate(e.target.value)}
+          error={fieldErrors.checkOutDate}
+        />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Input
+          label="Adults"
+          name="adultsCount"
+          type="number"
+          required
+          min={1}
+          max={40}
+          value={adultsCount}
+          onChange={(e) => setAdultsCount(e.target.value)}
+          error={fieldErrors.adultsCount}
+        />
+        <Input
+          label="Children"
+          name="childrenCount"
+          type="number"
+          min={0}
+          max={40}
+          value={childrenCount}
+          onChange={(e) => setChildrenCount(e.target.value)}
+          error={fieldErrors.childrenCount}
+        />
+        <Input
+          label="Rooms Requested"
+          name="roomsRequested"
+          type="number"
+          required
+          min={1}
+          max={20}
+          value={roomsRequested}
+          onChange={(e) => setRoomsRequested(e.target.value)}
+          error={fieldErrors.roomsRequested}
+        />
+      </div>
+
+      <Textarea
+        label="Special Requests (Optional)"
+        name="specialRequests"
+        rows={3}
+        placeholder="Expected arrival time, extra bedding needs, ground-floor preference, or family stay notes"
+        value={specialRequests}
+        onChange={(e) => setSpecialRequests(e.target.value)}
+        error={fieldErrors.specialRequests}
+      />
+
+      <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-xs leading-relaxed text-[#2A2A2A]/70">
+          Enquiries are reviewed manually; tariffs and room confirmation are shared directly by our staff.
+        </p>
+        <Button type="submit" loading={submitting} size="lg">
+          {submitting ? "Sending Enquiry..." : "Submit Stay Enquiry"}
+        </Button>
+      </div>
+    </form>
   );
 }

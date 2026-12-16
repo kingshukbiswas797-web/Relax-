@@ -1,249 +1,255 @@
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import type { AdminRole } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { jwtVerify, SignJWT } from "jose";
 import { cookies } from "next/headers";
-import type { NextResponse } from "next/server";
-import { AppError } from "./api-response";
-import { prisma } from "./db";
-import { getAuthSecret } from "./env";
+import type { NextRequest } from "next/server";
+import type { AdminRole } from "@prisma/client";
+import { AppError } from "@/lib/api-response";
+import { prisma } from "@/lib/db";
+import { getAuthSecret } from "@/lib/env";
 
-export const SESSION_COOKIE_NAME = "relax_admin_session";
-export const SESSION_TTL_SECONDS = 12 * 60 * 60; // 12 hours
+export const SESSION_COOKIE_NAME = "relax_session";
+export const SESSION_TTL_SECONDS = 8 * 60 * 60; // 8 hours
 
-export interface SessionPayload {
+export type SessionTokenPayload = {
   sub: string;
+  email: string;
+  name: string;
   role: AdminRole;
-  tv: number;
-  iat: number;
-  exp: number;
-}
+};
 
-export interface AuthenticatedAdmin {
+export type AuthenticatedAdmin = {
   id: string;
   name: string;
   email: string;
   role: AdminRole;
+  isActive: boolean;
+};
+
+function getSigningKey(): Uint8Array {
+  return new TextEncoder().encode(getAuthSecret());
 }
 
-export function hashPassword(password: string): string {
-  const salt = randomBytes(16).toString("hex");
-  const derived = scryptSync(password, salt, 64).toString("hex");
-  return `scrypt$${salt}$${derived}`;
+export async function hashPassword(password: string): Promise<string> {
+  return bcrypt.hash(password, 10);
 }
 
-export function verifyPassword(password: string, storedHash: string): boolean {
-  const parts = storedHash.split("$");
-  if (parts.length !== 3 || parts[0] !== "scrypt") {
-    return false;
-  }
+export async function verifyPassword(
+  password: string,
+  passwordHash: string
+): Promise<boolean> {
+  return bcrypt.compare(password, passwordHash);
+}
 
-  const [, salt, expectedHex] = parts;
-  if (!salt || !expectedHex) {
-    return false;
-  }
+export async function signSessionToken(
+  payload: SessionTokenPayload
+): Promise<string> {
+  return new SignJWT({
+    email: payload.email,
+    name: payload.name,
+    role: payload.role,
+  })
+    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
+    .setSubject(payload.sub)
+    .setIssuedAt()
+    .setExpirationTime(`${SESSION_TTL_SECONDS}s`)
+    .sign(getSigningKey());
+}
 
+export async function verifySessionToken(
+  token: string
+): Promise<SessionTokenPayload | null> {
   try {
-    const expectedBuf = Buffer.from(expectedHex, "hex");
-    const actualBuf = scryptSync(password, salt, 64);
-    if (expectedBuf.length !== actualBuf.length) {
-      return false;
+    const { payload } = await jwtVerify(token, getSigningKey(), {
+      algorithms: ["HS256"],
+    });
+
+    const sub = typeof payload.sub === "string" ? payload.sub : "";
+    const email = typeof payload.email === "string" ? payload.email : "";
+    const name = typeof payload.name === "string" ? payload.name : "";
+    const role = payload.role;
+
+    if (!sub || !email || (role !== "ADMIN" && role !== "STAFF")) {
+      return null;
     }
-    return timingSafeEqual(expectedBuf, actualBuf);
+
+    return { sub, email, name, role };
   } catch {
-    return false;
+    return null;
   }
 }
 
-function signEncodedPayload(encodedPayload: string): string {
-  return createHmac("sha256", getAuthSecret()).update(encodedPayload).digest("base64url");
-}
-
-export function signSessionToken(input: {
-  sub: string;
-  role: AdminRole;
-  tv: number;
-}): string {
-  const now = Math.floor(Date.now() / 1000);
-  const payload: SessionPayload = {
-    sub: input.sub,
-    role: input.role,
-    tv: input.tv,
-    iat: now,
-    exp: now + SESSION_TTL_SECONDS,
+export function getSessionCookieOptions(maxAge = SESSION_TTL_SECONDS) {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    path: "/",
+    secure: process.env.NODE_ENV === "production",
+    maxAge,
   };
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  const signature = signEncodedPayload(encoded);
-  return `${encoded}.${signature}`;
 }
 
-export function verifySessionToken(token: string): SessionPayload | null {
-  if (!token || typeof token !== "string") {
-    return null;
-  }
-
-  const dotIdx = token.indexOf(".");
-  if (dotIdx <= 0 || dotIdx === token.length - 1) {
-    return null;
-  }
-
-  const encoded = token.slice(0, dotIdx);
-  const providedSig = token.slice(dotIdx + 1);
-  if (!encoded || !providedSig || providedSig.includes(".")) {
-    return null;
-  }
-
-  const expectedSig = signEncodedPayload(encoded);
-  const providedBuf = Buffer.from(providedSig, "utf8");
-  const expectedBuf = Buffer.from(expectedSig, "utf8");
-
-  if (providedBuf.length !== expectedBuf.length) {
-    return null;
-  }
-
-  if (!timingSafeEqual(providedBuf, expectedBuf)) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as Partial<SessionPayload>;
-    if (
-      typeof parsed.sub !== "string" ||
-      !parsed.sub ||
-      (parsed.role !== "ADMIN" && parsed.role !== "STAFF") ||
-      typeof parsed.tv !== "number" ||
-      !Number.isInteger(parsed.tv) ||
-      typeof parsed.iat !== "number" ||
-      typeof parsed.exp !== "number"
-    ) {
-      return null;
-    }
-
-    const now = Math.floor(Date.now() / 1000);
-    if (parsed.exp <= now) {
-      return null;
-    }
-
-    return parsed as SessionPayload;
-  } catch {
-    return null;
-  }
-}
-
-export function parseCookieFromHeader(cookieHeader: string | null, name: string): string | null {
+function extractCookieTokenFromHeader(cookieHeader: string | null): string | null {
   if (!cookieHeader) return null;
-  const pairs = cookieHeader.split(";");
-  for (const pair of pairs) {
-    const eqIdx = pair.indexOf("=");
-    if (eqIdx === -1) continue;
-    const key = pair.slice(0, eqIdx).trim();
-    if (key === name) {
-      const value = pair.slice(eqIdx + 1).trim();
-      try {
-        return decodeURIComponent(value);
-      } catch {
-        return value;
-      }
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const eqIndex = part.indexOf("=");
+    if (eqIndex <= 0) continue;
+    const key = part.slice(0, eqIndex).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      const value = part.slice(eqIndex + 1).trim();
+      return value ? decodeURIComponent(value) : null;
     }
   }
   return null;
 }
 
-async function getTokenFromRequestOrHeaders(req?: Request): Promise<string | null> {
-  if (req) {
-    return parseCookieFromHeader(req.headers.get("cookie"), SESSION_COOKIE_NAME);
+function extractTokenFromRequest(req: NextRequest | Request): string | null {
+  if ("cookies" in req && typeof req.cookies?.get === "function") {
+    const cookieValue = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+    if (cookieValue) return cookieValue;
   }
-  const store = await cookies();
-  return store.get(SESSION_COOKIE_NAME)?.value ?? null;
+  return extractCookieTokenFromHeader(req.headers.get("cookie"));
 }
 
-export function setSessionCookie(res: NextResponse, token: string): void {
-  res.cookies.set(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    secure: process.env.NODE_ENV === "production",
-    maxAge: SESSION_TTL_SECONDS,
-  });
-}
-
-export function clearSessionCookie(res: NextResponse): void {
-  res.cookies.set(SESSION_COOKIE_NAME, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    secure: process.env.NODE_ENV === "production",
-    maxAge: 0,
-  });
-}
-
-export async function getOptionalAdminSession(req?: Request): Promise<AuthenticatedAdmin | null> {
-  const token = await getTokenFromRequestOrHeaders(req);
+async function resolveActiveAdminFromToken(
+  token: string | null
+): Promise<AuthenticatedAdmin | null> {
   if (!token) return null;
-
-  const payload = verifySessionToken(token);
-  if (!payload) return null;
+  const verified = await verifySessionToken(token);
+  if (!verified) return null;
 
   const admin = await prisma.adminUser.findUnique({
-    where: { id: payload.sub },
+    where: { id: verified.sub },
     select: {
       id: true,
       name: true,
       email: true,
       role: true,
       isActive: true,
-      tokenVersion: true,
     },
   });
 
-  if (!admin || !admin.isActive || admin.tokenVersion !== payload.tv) {
+  if (!admin || !admin.isActive) {
     return null;
   }
 
-  return {
-    id: admin.id,
-    name: admin.name,
-    email: admin.email,
-    role: admin.role,
-  };
+  return admin;
 }
 
-export async function requireAdminSession(
-  req?: Request,
-  allowedRoles: AdminRole[] = ["ADMIN", "STAFF"]
+export async function getSessionAdmin(): Promise<AuthenticatedAdmin | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value ?? null;
+  return resolveActiveAdminFromToken(token);
+}
+
+export async function getOptionalRequestAdmin(
+  req: NextRequest | Request
+): Promise<AuthenticatedAdmin | null> {
+  const token = extractTokenFromRequest(req);
+  return resolveActiveAdminFromToken(token);
+}
+
+export async function requireAuth(
+  req: NextRequest | Request,
+  allowedRoles?: readonly AdminRole[]
 ): Promise<AuthenticatedAdmin> {
-  const token = await getTokenFromRequestOrHeaders(req);
-  if (!token) {
-    throw new AppError("UNAUTHORIZED", "Authentication required", 401);
+  const admin = await getOptionalRequestAdmin(req);
+  if (!admin) {
+    throw new AppError(401, "UNAUTHORIZED", "Valid admin authentication is required");
   }
 
-  const payload = verifySessionToken(token);
-  if (!payload) {
-    throw new AppError("UNAUTHORIZED", "Invalid or expired session", 401);
+  if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(admin.role)) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Your account role does not have permission for this action"
+    );
   }
 
-  const admin = await prisma.adminUser.findUnique({
-    where: { id: payload.sub },
+  return admin;
+}
+
+export async function requireServerSession(
+  allowedRoles?: readonly AdminRole[]
+): Promise<AuthenticatedAdmin> {
+  const admin = await getSessionAdmin();
+  if (!admin) {
+    throw new AppError(401, "UNAUTHORIZED", "Valid admin authentication is required");
+  }
+
+  if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(admin.role)) {
+    throw new AppError(
+      403,
+      "FORBIDDEN",
+      "Your account role does not have permission for this action"
+    );
+  }
+
+  return admin;
+}
+
+export async function requireServerActionAuth(
+  allowedRoles?: readonly AdminRole[]
+): Promise<AuthenticatedAdmin> {
+  return requireServerSession(allowedRoles);
+}
+
+export async function authenticateAdminCredentials(
+  emailInput: string,
+  password: string
+): Promise<{
+  admin: AuthenticatedAdmin;
+  token: string;
+}> {
+  const normalizedEmail = emailInput.trim().toLowerCase();
+  const record = await prisma.adminUser.findUnique({
+    where: { email: normalizedEmail },
     select: {
       id: true,
       name: true,
       email: true,
       role: true,
       isActive: true,
-      tokenVersion: true,
+      passwordHash: true,
     },
   });
 
-  if (!admin || !admin.isActive || admin.tokenVersion !== payload.tv) {
-    throw new AppError("UNAUTHORIZED", "Session is no longer valid", 401);
+  if (!record) {
+    throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }
 
-  if (!allowedRoles.includes(admin.role)) {
-    throw new AppError("FORBIDDEN", "You do not have permission to perform this action", 403);
+  const passwordValid = await verifyPassword(password, record.passwordHash);
+  if (!passwordValid) {
+    throw new AppError(401, "INVALID_CREDENTIALS", "Invalid email or password");
   }
 
-  return {
-    id: admin.id,
-    name: admin.name,
-    email: admin.email,
-    role: admin.role,
+  if (!record.isActive) {
+    throw new AppError(
+      403,
+      "ACCOUNT_DISABLED",
+      "This staff account has been deactivated. Contact an administrator."
+    );
+  }
+
+  await prisma.adminUser.update({
+    where: { id: record.id },
+    data: { lastLoginAt: new Date() },
+  });
+
+  const admin: AuthenticatedAdmin = {
+    id: record.id,
+    name: record.name,
+    email: record.email,
+    role: record.role,
+    isActive: record.isActive,
   };
+
+  const token = await signSessionToken({
+    sub: admin.id,
+    email: admin.email,
+    name: admin.name,
+    role: admin.role,
+  });
+
+  return { admin, token };
 }

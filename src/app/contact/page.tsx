@@ -1,411 +1,274 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import {
   Clock,
   ExternalLink,
-  Globe,
   Mail,
   MapPin,
   MessageCircle,
   Phone,
 } from "lucide-react";
-import { ContactForm } from "@/components/forms";
+import { ContactForm, buildWhatsAppHref } from "@/components/forms";
 import { PageHeader } from "@/components/layout";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  UnconfiguredNotice,
-  buttonVariants,
-} from "@/components/ui";
-import { prisma } from "@/lib/db";
-import { sanitizeSafeUrl } from "@/lib/sanitize";
+import { getContactPageData } from "@/components/sections/public-data";
+import { Badge, Card, CardContent, ErrorState } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Contact & Location in Tehatta",
+  title: "Contact & Location",
   description:
-    "Find Relax in Tehatta, Nadia, West Bengal. View directions on Google Maps, opening hours, WhatsApp contact, and send us a direct message.",
+    "Contact Relax in Tehatta, Nadia, West Bengal. Send an enquiry to our team, view opening hours, and access phone, WhatsApp, or Google Maps directions when configured.",
+  alternates: {
+    canonical: "/contact",
+  },
 };
-
-interface ContactBusinessInfo {
-  name: string;
-  tagline: string;
-  addressLine: string;
-  locality: string;
-  district: string;
-  state: string;
-  country: string;
-  postalCode: string | null;
-  phonePrimary: string | null;
-  phoneSecondary: string | null;
-  whatsappNumber: string | null;
-  emailPublic: string | null;
-  openingHoursSummary: string | null;
-  googleMapsUrl: string | null;
-  googleMapsEmbedUrl: string | null;
-}
-
-interface ContactSocialLink {
-  id: string;
-  platform: string;
-  label: string;
-  url: string;
-}
-
-const FALLBACK_BUSINESS: ContactBusinessInfo = {
-  name: "Relax",
-  tagline: "Dining, Cottages, Garden & Family Stays in Tehatta",
-  addressLine: "Tehatta, Nadia, West Bengal (Exact landmark editable in CMS)",
-  locality: "Tehatta",
-  district: "Nadia",
-  state: "West Bengal",
-  country: "India",
-  postalCode: null,
-  phonePrimary: null,
-  phoneSecondary: null,
-  whatsappNumber: null,
-  emailPublic: null,
-  openingHoursSummary: null,
-  googleMapsUrl: "https://maps.google.com/?q=Tehatta,Nadia,West+Bengal",
-  googleMapsEmbedUrl: null,
-};
-
-function buildWhatsAppHref(rawNumber: string | null): string | null {
-  if (!rawNumber) return null;
-  const digits = rawNumber.replace(/\D/g, "");
-  if (digits.length < 10) return null;
-  return `https://wa.me/${digits}`;
-}
-
-function formatPlatformName(platform: string): string {
-  switch (platform) {
-    case "GOOGLE_MAPS":
-      return "Google Maps";
-    case "WHATSAPP":
-      return "WhatsApp";
-    case "INSTAGRAM":
-      return "Instagram";
-    case "FACEBOOK":
-      return "Facebook";
-    case "YOUTUBE":
-      return "YouTube";
-    case "X":
-      return "X";
-    case "WEBSITE":
-      return "Website";
-    default:
-      return platform;
-  }
-}
-
-async function loadContactPageData(): Promise<{
-  businessInfo: ContactBusinessInfo;
-  socialLinks: ContactSocialLink[];
-}> {
-  try {
-    const [business, socialLinks] = await Promise.all([
-      prisma.businessInformation.findUnique({
-        where: { id: "primary" },
-        select: {
-          name: true,
-          tagline: true,
-          addressLine: true,
-          locality: true,
-          district: true,
-          state: true,
-          country: true,
-          postalCode: true,
-          phonePrimary: true,
-          phoneSecondary: true,
-          whatsappNumber: true,
-          emailPublic: true,
-          openingHoursSummary: true,
-          googleMapsUrl: true,
-          googleMapsEmbedUrl: true,
-        },
-      }),
-      prisma.socialLink.findMany({
-        where: { isActive: true },
-        orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
-        select: {
-          id: true,
-          platform: true,
-          label: true,
-          url: true,
-        },
-      }),
-    ]);
-
-    return {
-      businessInfo: business ?? FALLBACK_BUSINESS,
-      socialLinks,
-    };
-  } catch {
-    return {
-      businessInfo: FALLBACK_BUSINESS,
-      socialLinks: [],
-    };
-  }
-}
 
 export default async function ContactPage() {
-  const { businessInfo, socialLinks } = await loadContactPageData();
+  const result = await getContactPageData();
+  const { businessInfo, socialLinks } = result.data;
 
-  const safeMapsUrl =
-    sanitizeSafeUrl(businessInfo.googleMapsUrl ?? "") ||
-    "https://maps.google.com/?q=Tehatta,Nadia,West+Bengal";
+  const addressParts = [
+    businessInfo.addressLine,
+    businessInfo.locality,
+    businessInfo.district,
+    businessInfo.state,
+    businessInfo.country,
+  ].filter((part): part is string => Boolean(part && part.trim().length > 0));
 
-  const rawEmbedUrl = businessInfo.googleMapsEmbedUrl
-    ? sanitizeSafeUrl(businessInfo.googleMapsEmbedUrl)
-    : null;
-  const safeEmbedUrl =
-    rawEmbedUrl && rawEmbedUrl.startsWith("http") ? rawEmbedUrl : null;
+  const fullAddress =
+    addressParts.join(", ") +
+    (businessInfo.postalCode ? ` - ${businessInfo.postalCode}` : "");
 
-  const whatsappHref = buildWhatsAppHref(businessInfo.whatsappNumber);
+  const whatsappHref = buildWhatsAppHref(
+    businessInfo.whatsappNumber,
+    `Hello ${businessInfo.businessName}, I have an enquiry regarding dining or stays in ${businessInfo.locality}.`
+  );
 
-  const validSocialLinks = socialLinks
-    .map((link) => ({
-      ...link,
-      safeUrl: sanitizeSafeUrl(link.url),
-    }))
-    .filter((link): link is ContactSocialLink & { safeUrl: string } =>
-      Boolean(link.safeUrl)
-    );
+  const hasDirectContact = Boolean(
+    businessInfo.primaryPhone ||
+      businessInfo.secondaryPhone ||
+      businessInfo.whatsappNumber ||
+      businessInfo.publicEmail
+  );
 
   return (
-    <div className="pb-16">
+    <div className="bg-[#F5EFE6]">
       <PageHeader
+        eyebrow={`${businessInfo.locality}, ${businessInfo.district} • ${businessInfo.state}`}
         title="Contact & Location"
-        description={`Reach ${businessInfo.name} in ${businessInfo.locality}, ${businessInfo.district}, ${businessInfo.state} for dining tables, family rooms, garden events, or directions.`}
+        description="Reach the Relax hospitality desk in Tehatta for dining questions, group gatherings, family AC stays, or directions."
       />
 
-      <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
-        <div className="grid gap-10 lg:grid-cols-12 lg:items-start">
-          <div className="space-y-6 lg:col-span-5">
-            <Card elevated>
-              <CardHeader>
-                <CardTitle className="text-2xl">
-                  Visit {businessInfo.name}
-                </CardTitle>
-                <CardDescription>{businessInfo.tagline}</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-5 text-sm">
-                <div className="flex items-start gap-3">
-                  <MapPin
-                    className="mt-0.5 h-5 w-5 shrink-0 text-[#A44A3F]"
-                    aria-hidden="true"
-                  />
-                  <div className="space-y-1">
-                    <p className="font-semibold text-[#4A3728]">Address</p>
-                    <p className="leading-relaxed text-[#2A2A2A]">
-                      {businessInfo.addressLine}
-                    </p>
-                    <p className="text-xs text-[#5C534B]">
-                      {[
-                        businessInfo.locality,
-                        businessInfo.district,
-                        businessInfo.state,
-                        businessInfo.country,
-                        businessInfo.postalCode
-                          ? `PIN ${businessInfo.postalCode}`
-                          : null,
-                      ]
-                        .filter(Boolean)
-                        .join(", ")}
-                    </p>
-                  </div>
+      <div className="mx-auto max-w-7xl space-y-12 px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+        {!result.ok ? (
+          <ErrorState
+            title="Live contact details unavailable"
+            description={
+              result.error ||
+              "Configured phone and map details could not be loaded right now, though you can still submit a contact message below."
+            }
+          />
+        ) : null}
+
+        <div className="grid gap-10 lg:grid-cols-12">
+          {/* Contact Form */}
+          <section className="rounded-2xl border border-[#4A3728]/20 bg-[#FAF6F0] p-6 sm:p-8 lg:col-span-7">
+            <div className="mb-6 space-y-2">
+              <Badge variant="rust">Direct Message</Badge>
+              <h2 className="font-serif text-3xl font-semibold text-[#4A3728]">
+                Send Us an Enquiry
+              </h2>
+              <p className="text-sm leading-relaxed text-[#2A2A2A]/80">
+                Leave your phone number or email address along with your
+                question, and our team in Tehatta will follow up.
+              </p>
+            </div>
+            <ContactForm />
+          </section>
+
+          {/* Location, Channels & Hours */}
+          <aside className="space-y-6 lg:col-span-5">
+            <Card tone="warm">
+              <CardContent className="space-y-4 p-6">
+                <div className="flex items-center gap-2">
+                  <MapPin className="h-5 w-5 text-[#A44A3F]" aria-hidden="true" />
+                  <h2 className="font-serif text-2xl font-semibold text-[#4A3728]">
+                    Location &amp; Direct Channels
+                  </h2>
                 </div>
 
-                <div className="flex items-start gap-3">
-                  <Clock
-                    className="mt-0.5 h-5 w-5 shrink-0 text-[#A44A3F]"
-                    aria-hidden="true"
-                  />
-                  <div className="space-y-1">
-                    <p className="font-semibold text-[#4A3728]">
-                      Opening Hours
-                    </p>
-                    <p className="leading-relaxed text-[#2A2A2A]">
-                      {businessInfo.openingHoursSummary ||
-                        "Hours to be confirmed"}
-                    </p>
-                  </div>
-                </div>
+                <p className="text-sm leading-relaxed text-[#2A2A2A]/85">
+                  {fullAddress}
+                </p>
 
-                <div className="flex items-start gap-3">
-                  <Phone
-                    className="mt-0.5 h-5 w-5 shrink-0 text-[#A44A3F]"
-                    aria-hidden="true"
-                  />
-                  <div className="w-full space-y-2">
-                    <p className="font-semibold text-[#4A3728]">
-                      Phone Numbers
-                    </p>
-                    {businessInfo.phonePrimary || businessInfo.phoneSecondary ? (
-                      <div className="flex flex-col gap-1.5">
-                        {businessInfo.phonePrimary && (
-                          <a
-                            href={`tel:${businessInfo.phonePrimary.replace(/\s+/g, "")}`}
-                            className="inline-flex min-h-[36px] items-center font-medium text-[#4A3728] underline-offset-4 hover:text-[#A44A3F] hover:underline"
-                          >
-                            {businessInfo.phonePrimary}
-                          </a>
-                        )}
-                        {businessInfo.phoneSecondary && (
-                          <a
-                            href={`tel:${businessInfo.phoneSecondary.replace(/\s+/g, "")}`}
-                            className="inline-flex min-h-[36px] items-center font-medium text-[#4A3728] underline-offset-4 hover:text-[#A44A3F] hover:underline"
-                          >
-                            {businessInfo.phoneSecondary}
-                          </a>
-                        )}
-                      </div>
-                    ) : (
-                      <UnconfiguredNotice label="Phone numbers to be configured in CMS" />
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <Mail
-                    className="mt-0.5 h-5 w-5 shrink-0 text-[#A44A3F]"
-                    aria-hidden="true"
-                  />
-                  <div className="w-full space-y-2">
-                    <p className="font-semibold text-[#4A3728]">Email</p>
-                    {businessInfo.emailPublic ? (
-                      <a
-                        href={`mailto:${businessInfo.emailPublic}`}
-                        className="inline-flex min-h-[36px] items-center font-medium text-[#4A3728] underline-offset-4 hover:text-[#A44A3F] hover:underline break-all"
-                      >
-                        {businessInfo.emailPublic}
-                      </a>
-                    ) : (
-                      <UnconfiguredNotice label="Public email address to be configured in CMS" />
-                    )}
-                  </div>
-                </div>
-
-                <div className="border-t border-[#E6DDD0] pt-4 space-y-3">
-                  <p className="font-semibold text-[#4A3728]">WhatsApp</p>
-                  {whatsappHref ? (
-                    <a
-                      href={whatsappHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={buttonVariants({
-                        variant: "secondary",
-                        size: "md",
-                        className: "w-full sm:w-auto",
-                      })}
-                    >
-                      <MessageCircle className="h-4 w-4" aria-hidden="true" />
-                      <span>Chat on WhatsApp</span>
-                    </a>
-                  ) : (
-                    <UnconfiguredNotice
-                      label="WhatsApp number to be configured in CMS"
-                      detail="Use the message form on this page to reach Relax staff directly."
-                    />
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-xl">Map &amp; Directions</CardTitle>
-                <CardDescription>
-                  Located in {businessInfo.locality}, {businessInfo.district},{" "}
-                  {businessInfo.state}.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {safeEmbedUrl ? (
-                  <div className="overflow-hidden rounded-md border border-[#D5C8B6] bg-[#E6DDD0]">
-                    <iframe
-                      title={`${businessInfo.name} location map in ${businessInfo.locality}`}
-                      src={safeEmbedUrl}
-                      loading="lazy"
-                      referrerPolicy="no-referrer-when-downgrade"
-                      className="h-64 w-full border-0"
-                      allowFullScreen
-                    />
-                  </div>
-                ) : (
-                  <div className="rounded-md border border-[#D5C8B6] bg-[#F5EFE6] p-5 text-sm text-[#4A3728]">
-                    <p className="font-medium">
-                      {businessInfo.locality}, {businessInfo.district},{" "}
-                      {businessInfo.state}
-                    </p>
-                    <p className="mt-1 text-xs text-[#5C534B]">
-                      Open our pinned area on Google Maps for turn-by-turn
-                      directions to Relax.
-                    </p>
-                  </div>
-                )}
-
-                <a
-                  href={safeMapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={buttonVariants({
-                    variant: "outline",
-                    size: "md",
-                    className: "w-full sm:w-auto",
-                  })}
-                >
-                  <MapPin className="h-4 w-4" aria-hidden="true" />
-                  <span>Open in Google Maps</span>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
-              </CardContent>
-            </Card>
-
-            {validSocialLinks.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-xl">Official Links</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <ul className="space-y-2.5 text-sm">
-                    {validSocialLinks.map((link) => (
-                      <li key={link.id}>
+                {hasDirectContact ? (
+                  <div className="space-y-3 border-t border-[#4A3728]/10 pt-4 text-sm">
+                    {businessInfo.primaryPhone ? (
+                      <div className="flex items-center gap-2.5">
+                        <Phone
+                          className="h-4 w-4 shrink-0 text-[#4A3728]"
+                          aria-hidden="true"
+                        />
                         <a
-                          href={link.safeUrl}
+                          href={`tel:${businessInfo.primaryPhone}`}
+                          className="font-medium text-[#4A3728] hover:underline"
+                        >
+                          {businessInfo.primaryPhone}
+                        </a>
+                      </div>
+                    ) : null}
+
+                    {businessInfo.secondaryPhone ? (
+                      <div className="flex items-center gap-2.5">
+                        <Phone
+                          className="h-4 w-4 shrink-0 text-[#4A3728]/70"
+                          aria-hidden="true"
+                        />
+                        <a
+                          href={`tel:${businessInfo.secondaryPhone}`}
+                          className="text-[#2A2A2A]/85 hover:underline"
+                        >
+                          {businessInfo.secondaryPhone}
+                        </a>
+                      </div>
+                    ) : null}
+
+                    {businessInfo.publicEmail ? (
+                      <div className="flex items-center gap-2.5">
+                        <Mail
+                          className="h-4 w-4 shrink-0 text-[#4A3728]"
+                          aria-hidden="true"
+                        />
+                        <a
+                          href={`mailto:${businessInfo.publicEmail}`}
+                          className="break-all font-medium text-[#4A3728] hover:underline"
+                        >
+                          {businessInfo.publicEmail}
+                        </a>
+                      </div>
+                    ) : null}
+
+                    {whatsappHref ? (
+                      <div className="pt-1">
+                        <a
+                          href={whatsappHref}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex min-h-[44px] items-center gap-2.5 rounded-md border border-[#E6DDD0] bg-[#F5EFE6] px-3.5 py-2 text-[#4A3728] transition-colors hover:border-[#4A3728]"
+                          className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#7B8B6F]/22 px-4 py-2.5 text-sm font-medium text-[#2A2A2A] transition-colors hover:bg-[#7B8B6F]/32"
                         >
-                          <Globe
-                            className="h-4 w-4 shrink-0 text-[#A44A3F]"
-                            aria-hidden="true"
-                          />
-                          <span className="font-medium">{link.label}</span>
-                          <span className="text-xs text-[#5C534B]">
-                            ({formatPlatformName(link.platform)})
-                          </span>
-                          <ExternalLink
-                            className="ml-auto h-3.5 w-3.5 shrink-0 text-[#5C534B]"
-                            aria-hidden="true"
-                          />
+                          <MessageCircle className="h-4 w-4" aria-hidden="true" />
+                          <span>Message on WhatsApp</span>
                         </a>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="rounded-xl border border-dashed border-[#4A3728]/25 bg-[#F5EFE6] p-4 text-xs leading-relaxed text-[#2A2A2A]/75">
+                    Phone, WhatsApp, and public email channels are managed in
+                    the Relax CMS and will appear here once published. In the
+                    meantime, please use the enquiry form alongside.
+                  </p>
+                )}
+
+                {businessInfo.googleMapsUrl ? (
+                  <div className="border-t border-[#4A3728]/10 pt-4">
+                    <a
+                      href={businessInfo.googleMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-[#4A3728]/30 px-4 py-2.5 text-sm font-medium text-[#4A3728] transition-colors hover:bg-[#4A3728]/8"
+                    >
+                      <span>Open Directions in Google Maps</span>
+                      <ExternalLink className="h-4 w-4" aria-hidden="true" />
+                    </a>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+
+            <Card tone="warm">
+              <CardContent className="space-y-4 p-6">
+                <div className="flex items-center gap-2">
+                  <Clock className="h-5 w-5 text-[#A44A3F]" aria-hidden="true" />
+                  <h2 className="font-serif text-2xl font-semibold text-[#4A3728]">
+                    Opening Hours
+                  </h2>
+                </div>
+
+                {businessInfo.openingHours.length > 0 ? (
+                  <ul className="space-y-2 text-sm text-[#2A2A2A]/85">
+                    {businessInfo.openingHours.map((entry, idx) => (
+                      <li
+                        key={`${entry.label}-${idx}`}
+                        className="flex items-center justify-between gap-3 border-b border-[#4A3728]/10 pb-2 last:border-b-0 last:pb-0"
+                      >
+                        <span className="font-medium text-[#4A3728]">
+                          {entry.label}
+                        </span>
+                        <span>{entry.isClosed ? "Closed" : entry.hours}</span>
                       </li>
                     ))}
                   </ul>
-                </CardContent>
-              </Card>
-            )}
-          </div>
+                ) : (
+                  <p className="text-sm leading-relaxed text-[#2A2A2A]/75">
+                    Opening hours are updated in the CMS. For table or room
+                    requests, please submit an enquiry via{" "}
+                    <Link
+                      href="/dining#reserve"
+                      className="font-medium text-[#A44A3F] underline underline-offset-4"
+                    >
+                      Dining
+                    </Link>{" "}
+                    or{" "}
+                    <Link
+                      href="/rooms#enquire"
+                      className="font-medium text-[#A44A3F] underline underline-offset-4"
+                    >
+                      Rooms
+                    </Link>
+                    .
+                  </p>
+                )}
 
-          <div className="lg:col-span-7">
-            <ContactForm />
-          </div>
+                {socialLinks.length > 0 ? (
+                  <div className="space-y-2 border-t border-[#4A3728]/10 pt-4">
+                    <p className="text-xs font-semibold text-[#4A3728]">
+                      Social Profiles
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {socialLinks.map((link) => (
+                        <a
+                          key={link.id}
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[38px] items-center rounded-full border border-[#4A3728]/25 bg-[#F5EFE6] px-3.5 py-1 text-xs font-medium text-[#4A3728] hover:bg-[#4A3728]/8"
+                        >
+                          {link.label}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+          </aside>
         </div>
-      </section>
+
+        {/* Google Maps Embed — strictly rendered only when configured */}
+        {businessInfo.googleMapsEmbedUrl ? (
+          <section className="overflow-hidden rounded-2xl border border-[#4A3728]/20 bg-[#FAF6F0] p-3">
+            <iframe
+              title={`${businessInfo.businessName} Tehatta Map`}
+              src={businessInfo.googleMapsEmbedUrl}
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+              className="h-80 w-full rounded-xl border-0 sm:h-96"
+            />
+          </section>
+        ) : null}
+      </div>
     </div>
   );
 }

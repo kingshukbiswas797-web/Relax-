@@ -1,296 +1,300 @@
 import { describe, expect, it } from "vitest";
 import {
-  STAFF_EDITABLE_SETTING_KEYS,
+  ADMIN_ONLY_SETTING_KEYS,
+  ALLOWED_WEBSITE_SETTING_KEYS,
   adminLoginSchema,
-  adminUserCreateSchema,
-  adminUserUpdateSchema,
-  contactCreateSchema,
-  diningAreaCreateSchema,
-  galleryCreateSchema,
-  menuCategoryCreateSchema,
-  menuItemCreateSchema,
-  menuQuerySchema,
-  promotionCreateSchema,
-  roomAvailabilityPutSchema,
-  roomCreateSchema,
-  roomEnquiryCreateSchema,
-  settingsPatchSchema,
-  tableReservationCreateSchema,
-  testimonialCreateSchema,
-  testimonialModerateSchema,
+  createAdminUserSchema,
+  createContactMessageSchema,
+  createDiningAreaSchema,
+  createGalleryImageSchema,
+  createMenuCategorySchema,
+  createMenuItemSchema,
+  createPromotionSchema,
+  createRoomEnquirySchema,
+  createRoomSchema,
+  createTableReservationSchema,
+  createTestimonialSchema,
+  emailSchema,
+  isAdminOnlySettingKey,
+  isAllowedWebsiteSettingKey,
+  isoDateSchema,
+  moderateTestimonialSchema,
+  optionalBooleanQuerySchema,
+  optionalSafeUrlInputSchema,
+  paginationQuerySchema,
+  parseWebsiteSettingValue,
+  patchSettingsPayloadSchema,
+  phoneSchema,
+  safeUrlSchema,
+  sanitizedString,
+  slugSchema,
+  updateAdminUserSchema,
+  updateBusinessInfoSchema,
+  updateMenuCategorySchema,
+  updateMenuItemSchema,
+  updateRoomEnquirySchema,
+  updateTableReservationSchema,
+  upsertRoomAvailabilitySchema,
 } from "@/lib/validators";
 
-describe("validators — menu & categories", () => {
-  it("validates menu category & menu item with nullable price and sanitization", () => {
-    const cat = menuCategoryCreateSchema.parse({
-      name: "  <b>Biryani</b> ",
-      slug: "Special Biryani!",
+describe("Common validators", () => {
+  it("sanitizes HTML and trims strings", () => {
+    const schema = sanitizedString({ min: 2, max: 50 });
+    expect(schema.parse("  <b>Relax</b>   Tehatta  ")).toBe("Relax Tehatta");
+    expect(() => schema.parse("<i> </i>")).toThrow();
+  });
+
+  it("validates safe URLs and rejects dangerous schemes", () => {
+    expect(safeUrlSchema.parse("https://example.com/menu")).toBe("https://example.com/menu");
+    expect(safeUrlSchema.parse("/placeholders/hero.svg")).toBe("/placeholders/hero.svg");
+    expect(() => safeUrlSchema.parse("javascript:alert(1)")).toThrow();
+    expect(() => safeUrlSchema.parse("data:text/html,<script>alert(1)</script>")).toThrow();
+    expect(() => safeUrlSchema.parse("//evil.example.com")).toThrow();
+
+    expect(optionalSafeUrlInputSchema.parse("")).toBeNull();
+    expect(optionalSafeUrlInputSchema.parse(null)).toBeNull();
+    expect(() => optionalSafeUrlInputSchema.parse("vbscript:msgbox(1)")).toThrow();
+  });
+
+  it("validates phone numbers, emails, slugs, ISO dates, pagination, and booleans", () => {
+    expect(phoneSchema.parse("+91 98765 43210")).toBe("+91 98765 43210");
+    expect(() => phoneSchema.parse("12345")).toThrow();
+    expect(() => phoneSchema.parse("abcdefghij")).toThrow();
+
+    expect(emailSchema.parse("  Guest@Example.COM  ")).toBe("guest@example.com");
+    expect(() => emailSchema.parse("not-an-email")).toThrow();
+
+    expect(isoDateSchema.parse("2027-02-28")).toBe("2027-02-28");
+    expect(() => isoDateSchema.parse("2027-02-30")).toThrow();
+
+    expect(slugSchema.parse("AC-Dining-1")).toBe("ac-dining-1");
+    expect(() => slugSchema.parse("bad slug!")).toThrow();
+
+    expect(paginationQuerySchema.parse({ page: "2", pageSize: "15" })).toEqual({
+      page: 2,
+      pageSize: 15,
+    });
+
+    expect(optionalBooleanQuerySchema.parse("true")).toBe(true);
+    expect(optionalBooleanQuerySchema.parse("0")).toBe(false);
+    expect(optionalBooleanQuerySchema.parse(undefined)).toBeUndefined();
+  });
+});
+
+describe("Menu, Dining & Room validators", () => {
+  it("validates menu category & menu item payloads with R4 nullable prices", () => {
+    const cat = createMenuCategorySchema.parse({
+      name: "Biryani",
+      slug: "biryani",
       isFeatured: true,
     });
-    expect(cat.name).toBe("bBiryani/b");
-    expect(cat.slug).toBe("special-biryani");
+    expect(cat.name).toBe("Biryani");
+    expect(() => updateMenuCategorySchema.parse({})).toThrow();
 
-    const item = menuItemCreateSchema.parse({
-      categoryId: "cat-1",
-      name: "Relax Signature Mutton Biryani",
-      description: "Slow-cooked aromatic dum biryani served with raita.",
-      price: null,
-      priceNote: "Price to be updated in CMS",
+    const item = createMenuItemSchema.parse({
+      categoryId: "cat_1",
+      name: "Relax Signature Mutton Dum Biryani",
+      priceInPaise: null,
       dietaryType: "NON_VEG",
-      imageUrl: "/placeholders/signature_biryani.svg",
+      specialTags: ["  Slow Cooked  ", "Slow Cooked", "<b>Signature</b>"],
     });
-    expect(item.price).toBeNull();
-    expect(item.currency).toBe("INR");
-    expect(item.dietaryType).toBe("NON_VEG");
+    expect(item.priceInPaise).toBeNull();
+    expect(item.specialTags).toEqual(["Slow Cooked", "Signature"]);
+    expect(() => updateMenuItemSchema.parse({})).toThrow();
   });
 
-  it("rejects invalid menu query limits, negative prices, and unknown dietary types", () => {
-    expect(
-      menuItemCreateSchema.safeParse({
-        categoryId: "cat-1",
-        name: "Dal",
-        description: "Too",
-        price: -10,
-      }).success
-    ).toBe(false);
-
-    expect(
-      menuItemCreateSchema.safeParse({
-        categoryId: "cat-1",
-        name: "Test Dish",
-        description: "Valid description here",
-        dietaryType: "KETO",
-      }).success
-    ).toBe(false);
-
-    expect(menuQuerySchema.safeParse({ limit: 100 }).success).toBe(false);
-    expect(menuQuerySchema.parse({}).limit).toBe(24);
-  });
-});
-
-describe("validators — rooms, availability & room enquiries", () => {
-  it("accepts honest null room inventory/pricing and rejects invalid URLs", () => {
-    const room = roomCreateSchema.parse({
-      name: "Family AC Room",
-      description: "Comfortable family AC stay at Relax, Tehatta.",
-      bedConfiguration: "2 Double Beds",
-      maxOccupancy: null,
-      totalUnits: null,
-      pricePerNight: null,
-      photos: ["/placeholders/rooms.svg"],
-    });
-    expect(room.pricePerNight).toBeNull();
-    expect(room.totalUnits).toBeNull();
-
-    expect(
-      roomCreateSchema.safeParse({
-        name: "Family AC Room",
-        description: "Comfortable family AC stay at Relax, Tehatta.",
-        bedConfiguration: "2 Double Beds",
-        photos: ["javascript:alert(1)"],
-      }).success
-    ).toBe(false);
-  });
-
-  it("validates roomAvailabilityPutSchema requires dates[] or startDate+endDate", () => {
-    expect(
-      roomAvailabilityPutSchema.safeParse({
-        status: "BLOCKED",
-      }).success
-    ).toBe(false);
-
-    expect(
-      roomAvailabilityPutSchema.safeParse({
-        startDate: "2026-08-01",
-        endDate: "2026-08-03",
-        status: "BOOKED",
-        unitsAvailable: 0,
-      }).success
-    ).toBe(true);
-  });
-
-  it("validates roomEnquiryCreateSchema phone, dates, and optional roomId", () => {
-    const parsed = roomEnquiryCreateSchema.parse({
-      roomId: "   ",
-      guestName: "Suman Ghosh",
-      contactNumber: "+91 98765-43210",
-      guestEmail: "SUMAN@Example.com",
-      checkInDate: "2026-08-10",
-      checkOutDate: "2026-08-12",
-      guestsCount: 3,
-    });
-    expect(parsed.roomId).toBeNull();
-    expect(parsed.contactNumber).toBe("+919876543210");
-    expect(parsed.guestEmail).toBe("suman@example.com");
-
-    expect(
-      roomEnquiryCreateSchema.safeParse({
-        guestName: "Suman",
-        contactNumber: "12345",
-        checkInDate: "10-08-2026",
-        checkOutDate: "2026-08-12",
-        guestsCount: 0,
-      }).success
-    ).toBe(false);
-  });
-});
-
-describe("validators — dining areas & table reservations", () => {
-  it("validates all DiningAreaType enums and table reservation inputs", () => {
-    const area = diningAreaCreateSchema.parse({
+  it("validates dining areas and table reservation schemas", () => {
+    const area = createDiningAreaSchema.parse({
       name: "Cottage Dining",
       areaType: "COTTAGE_DINING",
-      description: "Private semi-open cottages ideal for families and small gatherings.",
       capacity: null,
     });
     expect(area.capacity).toBeNull();
 
-    const res = tableReservationCreateSchema.parse({
-      guestName: "Ananya Roy",
-      contactNumber: "9876543210",
-      preferredDate: "2026-08-15",
-      preferredTime: "19:30",
-      guestsCount: 6,
+    const res = createTableReservationSchema.parse({
+      guestName: "Ananya Sen",
+      guestPhone: "+91 98300 12345",
+      reservationDate: "2028-05-20",
+      preferredTimeSlot: "Dinner 7:30 PM",
+      partySize: 4,
     });
-    expect(res.diningAreaId).toBeNull();
+    expect(res.partySize).toBe(4);
+    expect(() =>
+      createTableReservationSchema.parse({
+        guestName: "Ananya Sen",
+        guestPhone: "9830012345",
+        reservationDate: "2028-05-20",
+        preferredTimeSlot: "Dinner",
+        partySize: 101,
+      })
+    ).toThrow();
+
+    expect(() => updateTableReservationSchema.parse({})).toThrow();
+    expect(updateTableReservationSchema.parse({ status: "CONTACTED" })).toEqual({
+      status: "CONTACTED",
+    });
+  });
+
+  it("validates room, availability, and room enquiry schemas", () => {
+    const room = createRoomSchema.parse({
+      name: "AC Family Room",
+      roomType: "Family AC",
+      totalUnits: null,
+      pricePerNightInPaise: null,
+    });
+    expect(room.totalUnits).toBeNull();
+    expect(room.pricePerNightInPaise).toBeNull();
+
+    expect(
+      upsertRoomAvailabilitySchema.parse({
+        startDate: "2028-06-01",
+        endDate: "2028-06-05",
+        status: "LIMITED",
+        availableUnits: 2,
+      })
+    ).toMatchObject({ status: "LIMITED", availableUnits: 2 });
+
+    expect(
+      upsertRoomAvailabilitySchema.parse({
+        entries: [{ date: "2028-06-01", status: "UNAVAILABLE" }],
+      })
+    ).toMatchObject({ entries: [{ date: "2028-06-01", status: "UNAVAILABLE" }] });
+
+    const enquiry = createRoomEnquirySchema.parse({
+      guestName: "Subhajit Roy",
+      guestPhone: "9876543210",
+      checkInDate: "2028-07-01",
+      checkOutDate: "2028-07-03",
+      adultsCount: 2,
+      childrenCount: 1,
+    });
+    expect(enquiry.roomsRequested).toBe(1);
+    expect(() => updateRoomEnquirySchema.parse({})).toThrow();
   });
 });
 
-describe("validators — testimonials, contact, gallery & promotions", () => {
-  it("validates testimonial ratings (1-5 or null) and moderation schema", () => {
-    expect(
-      testimonialCreateSchema.safeParse({
-        guestName: "Debu",
+describe("Content, Settings & Admin validators", () => {
+  it("validates gallery, testimonials, promotions, and contact messages", () => {
+    const gallery = createGalleryImageSchema.parse({
+      title: "Garden Lawn",
+      altText: "Garden and lawn view",
+      category: "GARDEN_LAWN",
+      imageUrl: "/placeholders/garden_lawn.svg",
+    });
+    expect(gallery.storageProvider).toBe("LOCAL");
+
+    const review = createTestimonialSchema.parse({
+      guestName: "Ritwik Ghosh",
+      rating: "5",
+      comment: "  <p>Wonderful biryani and peaceful garden ambience in Tehatta.</p> ",
+    });
+    expect(review.rating).toBe(5);
+    expect(review.comment).toBe("Wonderful biryani and peaceful garden ambience in Tehatta.");
+    expect(() =>
+      createTestimonialSchema.parse({
+        guestName: "Ritwik",
         rating: 6,
-        comment: "Wonderful biryani and garden ambiance.",
-      }).success
-    ).toBe(false);
+        comment: "Great place to visit with family.",
+      })
+    ).toThrow();
+    expect(() => moderateTestimonialSchema.parse({})).toThrow();
 
-    expect(
-      testimonialCreateSchema.safeParse({
-        guestName: "Debu",
-        rating: 0,
-        comment: "Wonderful biryani and garden ambiance.",
-      }).success
-    ).toBe(false);
-
-    const ok = testimonialCreateSchema.parse({
-      guestName: "Debu",
-      rating: null,
-      comment: "Wonderful biryani and peaceful garden ambiance.",
+    const promo = createPromotionSchema.parse({
+      title: "Winter Lawn Evenings",
+      summary: "Seasonal family dining gathering in our garden lawn.",
+      startsAt: "2028-01-01T00:00:00.000Z",
     });
-    expect(ok.rating).toBeNull();
+    expect(promo.startsAt).toBeInstanceOf(Date);
 
-    expect(
-      testimonialModerateSchema.parse({ status: "APPROVED", isFeatured: true }).status
-    ).toBe("APPROVED");
-  });
+    // Contact requires at least email or phone
+    expect(() =>
+      createContactMessageSchema.parse({
+        senderName: "Koushik Das",
+        subject: "Family Dinner Enquiry",
+        message: "We would like to ask about cottage dining for next Sunday.",
+      })
+    ).toThrow();
 
-  it("requires at least contactNumber or email on contactCreateSchema", () => {
-    expect(
-      contactCreateSchema.safeParse({
-        senderName: "Koushik",
-        message: "Looking to host a family dinner for 15 guests.",
-      }).success
-    ).toBe(false);
-
-    expect(
-      contactCreateSchema.safeParse({
-        senderName: "Koushik",
-        email: "koushik@example.com",
-        message: "Looking to host a family dinner for 15 guests.",
-      }).success
-    ).toBe(true);
-  });
-
-  it("blocks unsafe URLs in gallery and promotion schemas", () => {
-    expect(
-      galleryCreateSchema.safeParse({
-        title: "Garden View",
-        altText: "Lush green garden at Relax",
-        category: "GARDEN",
-        imageUrl: "data:text/html,<script>alert(1)</script>",
-      }).success
-    ).toBe(false);
-
-    expect(
-      promotionCreateSchema.safeParse({
-        title: "Weekend Family Dining",
-        description: "Enjoy Cottage Dining and Garden Lawn reservations.",
-        ctaHref: "javascript:void(0)",
-      }).success
-    ).toBe(false);
-  });
-});
-
-describe("validators — settings & admin users", () => {
-  it("exposes exact STAFF_EDITABLE_SETTING_KEYS and validates settingsPatchSchema", () => {
-    expect(STAFF_EDITABLE_SETTING_KEYS).toEqual([
-      "homepage.sections",
-      "bar_social.content",
-      "images.slots",
-    ]);
-
-    expect(settingsPatchSchema.safeParse({}).success).toBe(false);
-
-    expect(
-      settingsPatchSchema.safeParse({
-        businessInfo: {
-          googleMapsUrl: "javascript:alert(1)",
-        },
-      }).success
-    ).toBe(false);
-
-    expect(
-      settingsPatchSchema.safeParse({
-        businessInfo: {
-          latitude: 95,
-        },
-      }).success
-    ).toBe(false);
-
-    const valid = settingsPatchSchema.parse({
-      businessInfo: {
-        phonePrimary: "+91 98765 43210",
-        googleMapsUrl: "https://maps.google.com/?q=Tehatta,Nadia",
-      },
-      websiteSettings: [
-        {
-          key: "homepage.sections",
-          valueJson: { heroTitle: "Relax" },
-        },
-      ],
+    const contact = createContactMessageSchema.parse({
+      senderName: "Koushik Das",
+      senderEmail: "KOUSHIK@EXAMPLE.COM",
+      subject: "Family Dinner Enquiry",
+      message: "We would like to ask about cottage dining for next Sunday.",
     });
-    expect(valid.businessInfo?.phonePrimary).toBe("+919876543210");
+    expect(contact.senderEmail).toBe("koushik@example.com");
   });
 
-  it("validates admin login, create, and update schemas", () => {
-    const login = adminLoginSchema.parse({
-      email: "  ADMIN@RelaxTehatta.Local ",
+  it("enforces strict WebsiteSettings allowlist, adminOnly keys, and slot key validation", () => {
+    expect(ALLOWED_WEBSITE_SETTING_KEYS).toContain("hero_content");
+    expect(ADMIN_ONLY_SETTING_KEYS.has("seo_global")).toBe(true);
+    expect(ADMIN_ONLY_SETTING_KEYS.has("ordering_config")).toBe(true);
+    expect(ADMIN_ONLY_SETTING_KEYS.has("operational_flags")).toBe(true);
+
+    expect(isAllowedWebsiteSettingKey("hero_content")).toBe(true);
+    expect(isAllowedWebsiteSettingKey("unknown_key")).toBe(false);
+    expect(isAdminOnlySettingKey("hero_content")).toBe(false);
+    expect(isAdminOnlySettingKey("ordering_config")).toBe(true);
+
+    const parsedHero = parseWebsiteSettingValue("hero_content", {
+      eyebrow: "Tehatta, Nadia",
+      headline: "Welcome to Relax",
+      subheadline: "Warm dining & family stays.",
+      primaryCtaLabel: "Explore Menu",
+      primaryCtaHref: "/menu",
+      secondaryCtaLabel: "Rooms",
+      secondaryCtaHref: "/rooms",
+    });
+    expect(parsedHero).toMatchObject({ headline: "Welcome to Relax" });
+
+    expect(() =>
+      parseWebsiteSettingValue("image_slots", {
+        non_existent_slot: { url: "/placeholders/hero.svg" },
+      })
+    ).toThrow();
+
+    expect(
+      parseWebsiteSettingValue("image_slots", {
+        hero: { url: "/placeholders/hero.svg", alt: "Hero slot" },
+      })
+    ).toEqual({
+      hero: { url: "/placeholders/hero.svg", alt: "Hero slot" },
+    });
+
+    expect(() =>
+      updateBusinessInfoSchema.parse({
+        businessName: "Relax",
+        unexpectedExtraField: "nope",
+      })
+    ).toThrow();
+
+    expect(() => patchSettingsPayloadSchema.parse({})).toThrow();
+  });
+
+  it("validates admin login and user management schemas", () => {
+    expect(
+      adminLoginSchema.parse({
+        email: " ADMIN@RELAXTEHATTA.LOCAL ",
+        password: "secret",
+      })
+    ).toEqual({
+      email: "admin@relaxtehatta.local",
       password: "secret",
     });
-    expect(login.email).toBe("admin@relaxtehatta.local");
 
-    expect(
-      adminUserCreateSchema.safeParse({
-        name: "Staff One",
-        email: "staff@relax.local",
+    expect(() =>
+      createAdminUserSchema.parse({
+        name: "Staff Member",
+        email: "staff@relaxtehatta.local",
         password: "short",
-      }).success
-    ).toBe(false);
+      })
+    ).toThrow();
 
-    const created = adminUserCreateSchema.parse({
-      name: "Staff One",
-      email: "staff@relax.local",
-      password: "StrongPassword123",
+    const adminUser = createAdminUserSchema.parse({
+      name: "Staff Member",
+      email: "staff@relaxtehatta.local",
+      password: "ValidPassword123",
     });
-    expect(created.role).toBe("STAFF");
-    expect(created.isActive).toBe(true);
-
-    expect(
-      adminUserUpdateSchema.safeParse({
-        password: "123",
-      }).success
-    ).toBe(false);
+    expect(adminUser.role).toBe("STAFF");
+    expect(() => updateAdminUserSchema.parse({})).toThrow();
   });
 });

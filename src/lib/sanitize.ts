@@ -1,68 +1,118 @@
-const C0_SINGLE_LINE_REGEX = /[\u0000-\u001F\u007F]/g;
-const C0_MULTILINE_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+const CONTROL_CHARS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+const HTML_TAG_OR_UNCLOSED_RE = /<[^>]*>?/g;
+const DANGEROUS_SCHEME_RE = /(?:javascript|vbscript|data)\s*:/gi;
+const MAX_SANITIZE_PASSES = 16;
 
-export function sanitizeText(input: string, maxLen = 500): string {
-  const cleaned = input
-    .replace(C0_SINGLE_LINE_REGEX, " ")
-    .replace(/[<>]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return cleaned.slice(0, maxLen);
+export function sanitizeText(
+  input: string,
+  options: { multiline?: boolean } = {}
+): string {
+  let cleaned = input.replace(/\r\n?/g, "\n").replace(CONTROL_CHARS_RE, "");
+
+  for (let pass = 0; pass < MAX_SANITIZE_PASSES; pass++) {
+    const next = cleaned
+      .replace(HTML_TAG_OR_UNCLOSED_RE, "")
+      .replace(DANGEROUS_SCHEME_RE, "");
+    if (next === cleaned) {
+      break;
+    }
+    cleaned = next;
+  }
+
+  if (options.multiline) {
+    return cleaned
+      .split("\n")
+      .map((line) => line.replace(/[^\S\n]+/g, " ").trim())
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+
+  return cleaned.replace(/\s+/g, " ").trim();
 }
 
-export function sanitizeMultilineText(input: string, maxLen = 2000): string {
-  const cleaned = input
-    .replace(/\r\n?/g, "\n")
-    .replace(C0_MULTILINE_REGEX, "")
-    .replace(/[<>]/g, "")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-  return cleaned.slice(0, maxLen);
+export function sanitizeNullableText(
+  input: string | null | undefined,
+  options: { multiline?: boolean } = {}
+): string | null {
+  if (input === null || input === undefined) return null;
+  const cleaned = sanitizeText(input, options);
+  return cleaned.length > 0 ? cleaned : null;
 }
 
-export function sanitizePhone(input: string): string | null {
-  const stripped = input
-    .replace(C0_SINGLE_LINE_REGEX, "")
-    .trim()
-    .replace(/[\s\-().]/g, "");
+export function sanitizeStringArray(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
 
-  if (!/^\+?\d{10,15}$/.test(stripped)) {
+  for (const item of values) {
+    const text = sanitizeText(item);
+    if (text.length > 0 && !seen.has(text)) {
+      seen.add(text);
+      cleaned.push(text);
+    }
+  }
+
+  return cleaned;
+}
+
+export function sanitizeUrl(raw: string | null | undefined): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = raw.replace(CONTROL_CHARS_RE, "").trim();
+  if (!trimmed) return null;
+
+  // Reject protocol-relative URLs (//evil.com, /\evil.com, \\evil.com, ///evil.com)
+  if (/^[/\\]{2,}/.test(trimmed) || /^\/+\\/.test(trimmed) || trimmed.startsWith("\\")) {
     return null;
   }
 
-  return stripped;
-}
+  const normalizedForCheck = trimmed.replace(/\s+/g, "").toLowerCase();
+  if (
+    normalizedForCheck.startsWith("javascript:") ||
+    normalizedForCheck.startsWith("vbscript:") ||
+    normalizedForCheck.startsWith("data:") ||
+    normalizedForCheck.startsWith("file:")
+  ) {
+    return null;
+  }
 
-export function sanitizeSafeUrl(input: string): string | null {
-  const trimmed = input.replace(C0_SINGLE_LINE_REGEX, "").trim();
-  if (!trimmed) return null;
-
-  // Allow root-relative URLs (e.g. /placeholders/hero.svg, /api/uploads/...)
-  // Disallow protocol-relative URLs like //evil.com
+  // Allow safe relative paths
   if (trimmed.startsWith("/")) {
-    if (trimmed.startsWith("//") || trimmed.includes("\\")) {
-      return null;
-    }
+    if (/[<>\\]/.test(trimmed)) return null;
     return trimmed;
   }
 
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      return parsed.toString();
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
     }
-    return null;
+    return parsed.toString();
   } catch {
     return null;
   }
 }
 
-export function slugify(input: string, maxLen = 80): string {
-  const base = input
+export function normalizePhoneForDedupe(phone: string): string {
+  const digits = phone.replace(/\D/g, "");
+  if (digits.length === 12 && digits.startsWith("91")) {
+    return digits.slice(2);
+  }
+  if (digits.length === 11 && digits.startsWith("0")) {
+    return digits.slice(1);
+  }
+  return digits;
+}
+
+export function normalizeEmail(email: string | null | undefined): string {
+  if (!email) return "";
+  return sanitizeText(email).toLowerCase();
+}
+
+export function slugify(input: string): string {
+  return sanitizeText(input)
     .toLowerCase()
-    .trim()
+    .replace(/&/g, " and ")
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return base.slice(0, maxLen) || "item";
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 96);
 }

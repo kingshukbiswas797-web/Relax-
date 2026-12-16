@@ -1,97 +1,43 @@
+import type { Prisma } from "@prisma/client";
 import { NextRequest } from "next/server";
-import { AppError, apiError, apiOk, handleApiError } from "@/lib/api-response";
-import { requireAdminSession } from "@/lib/auth";
-import { createRoomBookingEnquiry, formatUtcDateOnly } from "@/lib/booking-engine";
-import { prisma } from "@/lib/db";
-import { logger } from "@/lib/logger";
-import { checkFormRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import {
-  roomEnquiryCreateSchema,
-  roomEnquiryQuerySchema,
-} from "@/lib/validators/rooms";
+  created,
+  handleRouteError,
+  ok,
+  rateLimited,
+} from "@/lib/api-response";
+import { requireAuth } from "@/lib/auth";
+import { createRoomBookingEnquiry, formatDateOnlyUTC } from "@/lib/booking-engine";
+import { prisma } from "@/lib/db";
+import { getRateLimitConfig } from "@/lib/env";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { createRoomEnquirySchema, roomEnquiryQuerySchema } from "@/lib/validators";
 
-export async function POST(req: NextRequest) {
-  try {
-    const rateLimit = checkFormRateLimit(req, "room-enquiries");
-    if (!rateLimit.allowed) {
-      return apiError(
-        "RATE_LIMIT_EXCEEDED",
-        "Too many room enquiries submitted. Please try again later.",
-        429,
-        undefined,
-        rateLimitHeaders(rateLimit)
-      );
-    }
-
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
-
-    const parsed = roomEnquiryCreateSchema.parse(rawBody);
-    const created = await createRoomBookingEnquiry({
-      roomId: parsed.roomId,
-      guestName: parsed.guestName,
-      contactNumber: parsed.contactNumber,
-      guestEmail: parsed.guestEmail,
-      checkInDate: parsed.checkInDate,
-      checkOutDate: parsed.checkOutDate,
-      guestsCount: parsed.guestsCount,
-      specialRequirements: parsed.specialRequirements,
-    });
-
-    logger.info("Room booking enquiry submitted", {
-      referenceCode: created.referenceCode,
-      roomId: created.roomId,
-      status: created.status,
-    });
-
-    return apiOk(created, undefined, 201, rateLimitHeaders(rateLimit));
-  } catch (err) {
-    return handleApiError(err);
-  }
-}
+export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-
-    const searchParams = req.nextUrl.searchParams;
-    const parsedQuery = roomEnquiryQuerySchema.parse({
-      page: searchParams.get("page") ?? undefined,
-      limit: searchParams.get("limit") ?? undefined,
-      status: searchParams.get("status") ?? undefined,
+    await requireAuth(req);
+    const sp = req.nextUrl.searchParams;
+    const query = roomEnquiryQuerySchema.parse({
+      page: sp.get("page") ?? undefined,
+      pageSize: sp.get("pageSize") ?? undefined,
+      status: sp.get("status") ?? undefined,
     });
 
-    const where = parsedQuery.status ? { status: parsedQuery.status } : {};
-    const skip = (parsedQuery.page - 1) * parsedQuery.limit;
+    const where: Prisma.BookingEnquiryWhereInput = {};
+    if (query.status) {
+      where.status = query.status;
+    }
 
-    const [total, rows] = await Promise.all([
-      prisma.bookingEnquiry.count({ where }),
+    const skip = (query.page - 1) * query.pageSize;
+    const [items, total] = await Promise.all([
       prisma.bookingEnquiry.findMany({
         where,
         orderBy: { createdAt: "desc" },
         skip,
-        take: parsedQuery.limit,
-        select: {
-          id: true,
-          referenceCode: true,
-          roomId: true,
-          guestName: true,
-          contactNumber: true,
-          guestEmail: true,
-          checkInDate: true,
-          checkOutDate: true,
-          guestsCount: true,
-          specialRequirements: true,
-          status: true,
-          internalNotes: true,
-          handledByAdminId: true,
-          sourceChannel: true,
-          createdAt: true,
-          updatedAt: true,
+        take: query.pageSize,
+        include: {
           room: {
             select: {
               id: true,
@@ -99,33 +45,66 @@ export async function GET(req: NextRequest) {
               slug: true,
             },
           },
-          handledByAdmin: {
+          handledBy: {
             select: {
               id: true,
               name: true,
               email: true,
-              role: true,
             },
           },
         },
       }),
+      prisma.bookingEnquiry.count({ where }),
     ]);
 
-    const items = rows.map((row) => ({
-      ...row,
-      checkInDate: formatUtcDateOnly(row.checkInDate),
-      checkOutDate: formatUtcDateOnly(row.checkOutDate),
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    }));
-
-    return apiOk(items, {
-      page: parsedQuery.page,
-      limit: parsedQuery.limit,
+    return ok(items, {
+      page: query.page,
+      pageSize: query.pageSize,
       total,
-      totalPages: Math.max(1, Math.ceil(total / parsedQuery.limit)),
+      totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
     });
-  } catch (err) {
-    return handleApiError(err);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/room-enquiries");
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const clientIp = getClientIp(req);
+    const { formMax, windowMs } = getRateLimitConfig();
+    const rl = checkRateLimit("room_enquiry", clientIp, formMax, windowMs);
+    if (!rl.allowed) {
+      return rateLimited(rl.retryAfterSeconds);
+    }
+
+    const body = await req.json();
+    const parsed = createRoomEnquirySchema.parse(body);
+
+    const { enquiry, availabilityStatus } = await createRoomBookingEnquiry(
+      parsed,
+      clientIp
+    );
+
+    return created({
+      id: enquiry.id,
+      enquiryReference: enquiry.enquiryReference,
+      roomId: enquiry.roomId,
+      guestName: enquiry.guestName,
+      guestEmail: enquiry.guestEmail,
+      guestPhone: enquiry.guestPhone,
+      checkInDate: formatDateOnlyUTC(enquiry.checkInDate),
+      checkOutDate: formatDateOnlyUTC(enquiry.checkOutDate),
+      adultsCount: enquiry.adultsCount,
+      childrenCount: enquiry.childrenCount,
+      roomsRequested: enquiry.roomsRequested,
+      specialRequests: enquiry.specialRequests,
+      estimatedTotalInPaise: enquiry.estimatedTotalInPaise,
+      currency: enquiry.currency,
+      status: enquiry.status,
+      availabilityStatus,
+      createdAt: enquiry.createdAt,
+    });
+  } catch (error) {
+    return handleRouteError(error, "POST /api/room-enquiries");
   }
 }

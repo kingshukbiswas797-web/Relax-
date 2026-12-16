@@ -1,17 +1,18 @@
-import { NextRequest } from "next/server";
-import { apiOk, handleApiError } from "@/lib/api-response";
-import { requireAdminSession } from "@/lib/auth";
+import { handleRouteError, ok } from "@/lib/api-response";
+import { requireAuth } from "@/lib/auth";
 
-export async function GET(req: NextRequest) {
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request) {
   try {
-    const admin = await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    return apiOk({
+    const admin = await requireAuth(req);
+    return ok({
       id: admin.id,
       name: admin.name,
       email: admin.email,
       role: admin.role,
     });
-  } catch (err) {
-    return handleApiError(err);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/admin/auth/me");
   }
 }

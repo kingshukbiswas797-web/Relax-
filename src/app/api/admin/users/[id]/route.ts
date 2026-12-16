@@ -1,11 +1,16 @@
-import { NextRequest } from "next/server";
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { hashPassword, requireAdminSession } from "@/lib/auth";
+import {
+  AppError,
+  handleRouteError,
+  notFound,
+  ok,
+} from "@/lib/api-response";
+import { hashPassword, requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { logger } from "@/lib/logger";
-import { adminUserUpdateSchema } from "@/lib/validators/admin";
+import { updateAdminUserSchema } from "@/lib/validators";
 
-const SAFE_ADMIN_USER_SELECT = {
+export const dynamic = "force-dynamic";
+
+const ADMIN_USER_SELECT = {
   id: true,
   name: true,
   email: true,
@@ -16,60 +21,20 @@ const SAFE_ADMIN_USER_SELECT = {
   updatedAt: true,
 } as const;
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
+export async function PATCH(req: Request, context: RouteContext) {
   try {
-    const currentAdmin = await requireAdminSession(req, ["ADMIN"]);
+    const currentAdmin = await requireAuth(req, ["ADMIN"]);
     const { id } = await context.params;
-    const targetId = id.trim();
-    if (!targetId) {
-      throw new AppError("VALIDATION_ERROR", "Admin user ID is required", 400);
-    }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
+    const body = await req.json();
+    const parsed = updateAdminUserSchema.parse(body);
 
-    const parsed = adminUserUpdateSchema.parse(rawBody);
-
-    if (
-      parsed.name === undefined &&
-      parsed.email === undefined &&
-      parsed.password === undefined &&
-      parsed.role === undefined &&
-      parsed.isActive === undefined
-    ) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        "Provide at least one field to update",
-        400
-      );
-    }
-
-    if (targetId === currentAdmin.id) {
-      if (parsed.isActive === false) {
-        throw new AppError(
-          "SELF_DEACTIVATION_FORBIDDEN",
-          "You cannot deactivate your own admin account",
-          400
-        );
-      }
-      if (parsed.role !== undefined && parsed.role !== "ADMIN") {
-        throw new AppError(
-          "SELF_DEMOTION_FORBIDDEN",
-          "You cannot demote your own admin role",
-          400
-        );
-      }
-    }
-
-    const existing = await prisma.adminUser.findUnique({
-      where: { id: targetId },
+    const target = await prisma.adminUser.findUnique({
+      where: { id },
       select: {
         id: true,
         role: true,
@@ -77,43 +42,127 @@ export async function PATCH(
       },
     });
 
-    if (!existing) {
-      throw new AppError("NOT_FOUND", "Admin user was not found", 404);
+    if (!target) {
+      return notFound("Admin user was not found");
     }
 
-    const shouldRevokeSessions =
-      parsed.password !== undefined ||
-      (parsed.role !== undefined && parsed.role !== existing.role) ||
-      (parsed.isActive !== undefined && parsed.isActive !== existing.isActive);
+    if (target.id === currentAdmin.id) {
+      if (parsed.isActive === false) {
+        throw new AppError(
+          409,
+          "CONFLICT",
+          "You cannot deactivate your own administrator account."
+        );
+      }
+      if (parsed.role !== undefined && parsed.role !== "ADMIN") {
+        throw new AppError(
+          409,
+          "CONFLICT",
+          "You cannot demote your own administrator role."
+        );
+      }
+    }
+
+    const willStopBeingActiveAdmin =
+      target.role === "ADMIN" &&
+      target.isActive &&
+      ((parsed.isActive !== undefined && parsed.isActive === false) ||
+        (parsed.role !== undefined && parsed.role !== "ADMIN"));
+
+    if (willStopBeingActiveAdmin) {
+      const otherActiveAdmins = await prisma.adminUser.count({
+        where: {
+          role: "ADMIN",
+          isActive: true,
+          id: { not: target.id },
+        },
+      });
+      if (otherActiveAdmins === 0) {
+        throw new AppError(
+          409,
+          "CONFLICT",
+          "Cannot deactivate or demote the last active administrator."
+        );
+      }
+    }
+
+    const updateData: {
+      name?: string;
+      email?: string;
+      passwordHash?: string;
+      role?: "ADMIN" | "STAFF";
+      isActive?: boolean;
+    } = {};
+
+    if (parsed.name !== undefined) updateData.name = parsed.name;
+    if (parsed.email !== undefined) updateData.email = parsed.email;
+    if (parsed.role !== undefined) updateData.role = parsed.role;
+    if (parsed.isActive !== undefined) updateData.isActive = parsed.isActive;
+    if (parsed.password !== undefined) {
+      updateData.passwordHash = await hashPassword(parsed.password);
+    }
 
     const updated = await prisma.adminUser.update({
-      where: { id: targetId },
-      data: {
-        ...(parsed.name !== undefined ? { name: parsed.name } : {}),
-        ...(parsed.email !== undefined ? { email: parsed.email } : {}),
-        ...(parsed.password !== undefined
-          ? { passwordHash: hashPassword(parsed.password) }
-          : {}),
-        ...(parsed.role !== undefined ? { role: parsed.role } : {}),
-        ...(parsed.isActive !== undefined ? { isActive: parsed.isActive } : {}),
-        ...(shouldRevokeSessions ? { tokenVersion: { increment: 1 } } : {}),
+      where: { id: target.id },
+      data: updateData,
+      select: ADMIN_USER_SELECT,
+    });
+
+    return ok(updated);
+  } catch (error) {
+    return handleRouteError(error, "PATCH /api/admin/users/[id]");
+  }
+}
+
+export async function DELETE(req: Request, context: RouteContext) {
+  try {
+    const currentAdmin = await requireAuth(req, ["ADMIN"]);
+    const { id } = await context.params;
+
+    const target = await prisma.adminUser.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        role: true,
+        isActive: true,
       },
-      select: SAFE_ADMIN_USER_SELECT,
     });
 
-    logger.info("Admin user updated", {
-      targetUserId: updated.id,
-      updatedByAdminId: currentAdmin.id,
-      sessionsRevoked: shouldRevokeSessions,
+    if (!target) {
+      return notFound("Admin user was not found");
+    }
+
+    if (target.id === currentAdmin.id) {
+      throw new AppError(
+        409,
+        "CONFLICT",
+        "You cannot delete your own administrator account."
+      );
+    }
+
+    if (target.role === "ADMIN" && target.isActive) {
+      const otherActiveAdmins = await prisma.adminUser.count({
+        where: {
+          role: "ADMIN",
+          isActive: true,
+          id: { not: target.id },
+        },
+      });
+      if (otherActiveAdmins === 0) {
+        throw new AppError(
+          409,
+          "CONFLICT",
+          "Cannot delete the last active administrator."
+        );
+      }
+    }
+
+    await prisma.adminUser.delete({
+      where: { id: target.id },
     });
 
-    return apiOk({
-      ...updated,
-      lastLoginAt: updated.lastLoginAt ? updated.lastLoginAt.toISOString() : null,
-      createdAt: updated.createdAt.toISOString(),
-      updatedAt: updated.updatedAt.toISOString(),
-    });
-  } catch (err) {
-    return handleApiError(err);
+    return ok({ id: target.id, deleted: true });
+  } catch (error) {
+    return handleRouteError(error, "DELETE /api/admin/users/[id]");
   }
 }

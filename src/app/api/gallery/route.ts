@@ -1,108 +1,97 @@
 import type { Prisma } from "@prisma/client";
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { getOptionalAdminSession, requireAdminSession } from "@/lib/auth";
+import { NextRequest } from "next/server";
+import { AppError, created, handleRouteError, ok } from "@/lib/api-response";
+import { getOptionalRequestAdmin, requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { galleryCreateSchema, galleryQuerySchema } from "@/lib/validators";
+import { createGalleryImageSchema, galleryQuerySchema } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const rawParams: Record<string, string> = {};
-    searchParams.forEach((value, key) => {
-      rawParams[key] = value;
+    const sp = req.nextUrl.searchParams;
+    const query = galleryQuerySchema.parse({
+      page: sp.get("page") ?? undefined,
+      pageSize: sp.get("pageSize") ?? undefined,
+      category: sp.get("category") ?? undefined,
+      featured: sp.get("featured") ?? undefined,
+      slotKey: sp.get("slotKey") ?? undefined,
+      includeUnpublished: sp.get("includeUnpublished") ?? undefined,
     });
 
-    const query = galleryQuerySchema.parse(rawParams);
-
-    let includeInactive = false;
-    if (query.includeInactive === "true") {
-      const session = await getOptionalAdminSession(req);
-      includeInactive = Boolean(session);
+    const admin = await getOptionalRequestAdmin(req);
+    if (query.includeUnpublished && !admin) {
+      throw new AppError(
+        401,
+        "UNAUTHORIZED",
+        "Authentication required to include unpublished gallery images"
+      );
     }
 
-    const where: Prisma.GalleryImageWhereInput = {
-      ...(includeInactive ? {} : { isActive: true }),
-      ...(query.category ? { category: query.category } : {}),
-      ...(query.featured !== undefined ? { isFeatured: query.featured === "true" } : {}),
-    };
+    const where: Prisma.GalleryImageWhereInput = {};
+    if (!(query.includeUnpublished && admin)) {
+      where.isPublished = true;
+    }
+    if (query.category !== undefined) {
+      where.category = query.category;
+    }
+    if (query.featured !== undefined) {
+      where.isFeatured = query.featured;
+    }
+    if (query.slotKey) {
+      where.slotKey = query.slotKey;
+    }
 
-    const skip = (query.page - 1) * query.limit;
-
+    const skip = (query.page - 1) * query.pageSize;
     const [items, total] = await Promise.all([
       prisma.galleryImage.findMany({
         where,
         orderBy: [{ displayOrder: "asc" }, { createdAt: "desc" }],
         skip,
-        take: query.limit,
-        select: {
-          id: true,
-          title: true,
-          altText: true,
-          caption: true,
-          category: true,
-          imageUrl: true,
-          storageKey: true,
-          imageSlotKey: true,
-          aspectRatio: true,
-          width: true,
-          height: true,
-          isFeatured: true,
-          isActive: true,
-          displayOrder: true,
-          createdAt: true,
-          updatedAt: true,
-        },
+        take: query.pageSize,
       }),
       prisma.galleryImage.count({ where }),
     ]);
 
-    return apiOk(items, {
+    return ok(items, {
       page: query.page,
-      limit: query.limit,
+      pageSize: query.pageSize,
       total,
-      totalPages: Math.ceil(total / query.limit),
+      totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
     });
-  } catch (err) {
-    return handleApiError(err);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/gallery");
   }
 }
 
 export async function POST(req: Request) {
   try {
-    const session = await requireAdminSession(req, ["ADMIN", "STAFF"]);
+    const admin = await requireAuth(req);
+    const body = await req.json();
+    const parsed = createGalleryImageSchema.parse(body);
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
-
-    const parsed = galleryCreateSchema.parse(rawBody);
-
-    const created = await prisma.galleryImage.create({
+    const image = await prisma.galleryImage.create({
       data: {
         title: parsed.title,
-        altText: parsed.altText,
         caption: parsed.caption ?? null,
+        altText: parsed.altText,
         category: parsed.category,
+        slotKey: parsed.slotKey ?? null,
         imageUrl: parsed.imageUrl,
+        storageProvider: parsed.storageProvider,
         storageKey: parsed.storageKey ?? null,
-        imageSlotKey: parsed.imageSlotKey ?? null,
         aspectRatio: parsed.aspectRatio,
         width: parsed.width ?? null,
         height: parsed.height ?? null,
         isFeatured: parsed.isFeatured,
-        isActive: parsed.isActive,
+        isPublished: parsed.isPublished,
         displayOrder: parsed.displayOrder,
-        uploadedByAdminId: session.id,
+        uploadedById: admin.id,
       },
     });
 
-    return apiOk(created, undefined, 201);
-  } catch (err) {
-    return handleApiError(err);
+    return created(image);
+  } catch (error) {
+    return handleRouteError(error, "POST /api/gallery");
   }
 }

@@ -1,41 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" fill="none" role="img" aria-labelledby="bir-title bir-desc">
-  <title id="bir-title">Signature Dum Biryani — Placeholder Illustration</title>
-  <desc id="bir-desc">Copper dum handi filled with fragrant saffron basmati biryani surrounded by whole spices.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-label="Signature Dum Biryani placeholder">
   <rect width="1200" height="900" fill="#F5EFE6" />
-
-  <!-- Woven table mat -->
-  <ellipse cx="600" cy="665" rx="430" ry="130" fill="#E6DDD0" stroke="#4A3728" stroke-width="2.5" />
-  <ellipse cx="600" cy="665" rx="390" ry="105" fill="none" stroke="#C9B9A4" stroke-width="2" stroke-dasharray="10 8" />
-
-  <!-- Rising aromatic steam wisps -->
-  <path d="M510 355 Q485 280 520 215 T505 110" stroke="#D4B483" stroke-width="5" stroke-linecap="round" opacity="0.75" />
-  <path d="M600 335 Q635 260 595 190 T615 90" stroke="#A44A3F" stroke-width="5" stroke-linecap="round" opacity="0.5" />
-  <path d="M690 355 Q715 280 680 215 T695 115" stroke="#D4B483" stroke-width="5" stroke-linecap="round" opacity="0.75" />
-
-  <!-- Copper Dum Handi -->
-  <path d="M350 470 C340 650, 440 715, 600 715 C760 715, 860 650, 850 470 Z" fill="#A44A3F" stroke="#4A3728" stroke-width="3.5" />
-  <path d="M385 520 C425 630, 505 675, 600 675" stroke="#D4B483" stroke-width="4" stroke-linecap="round" opacity="0.55" />
-
-  <!-- Handi rim & saffron basmati mound -->
-  <ellipse cx="600" cy="462" rx="252" ry="62" fill="#4A3728" />
-  <ellipse cx="600" cy="456" rx="228" ry="52" fill="#FAF6F0" />
-  <path d="M405 456 Q500 375 600 388 Q700 375 795 456 Q700 495 600 495 Q500 495 405 456 Z" fill="#F0DFC2" stroke="#4A3728" stroke-width="2" />
-
-  <!-- Saffron strands, herbs & spices on rice -->
-  <g stroke-linecap="round">
-    <path d="M515 435 Q540 422 565 436" stroke="#A44A3F" stroke-width="4" />
-    <path d="M625 426 Q650 416 675 430" stroke="#A44A3F" stroke-width="4" />
-    <path d="M565 462 Q595 450 622 465" stroke="#A44A3F" stroke-width="4" />
-    <ellipse cx="595" cy="414" rx="14" ry="7" fill="#7B8B6F" />
-    <ellipse cx="614" cy="410" rx="12" ry="6" fill="#4B5941" />
-  </g>
-
-  <!-- Raita side bowl -->
-  <ellipse cx="940" cy="645" rx="95" ry="44" fill="#FAF6F0" stroke="#4A3728" stroke-width="2.5" />
-  <ellipse cx="940" cy="638" rx="75" ry="28" fill="#EFE4D4" />
-  <circle cx="940" cy="638" r="8" fill="#7B8B6F" />
-
-  <!-- Whole spice accents -->
-  <circle cx="270" cy="660" r="16" fill="#4A3728" />
-  <circle cx="235" cy="685" r="11" fill="#7B8B6F" />
+  <rect x="40" y="40" width="1120" height="820" fill="none" stroke="#4A3728" stroke-opacity="0.22" stroke-width="2" />
+  <circle cx="600" cy="400" r="190" fill="#A44A3F" fill-opacity="0.14" stroke="#4A3728" stroke-width="3" />
+  <circle cx="600" cy="400" r="136" fill="#F5EFE6" stroke="#A44A3F" stroke-width="2.5" stroke-dasharray="8 8" />
+  <path d="M520 380 Q600 320 680 380" fill="none" stroke="#4A3728" stroke-width="3" />
+  <path d="M540 420 Q600 460 660 420" fill="none" stroke="#7B8B6F" stroke-width="3" />
+  <text x="600" y="700" text-anchor="middle" font-family="Georgia, serif" font-size="40" fill="#4A3728" letter-spacing="3">SIGNATURE DUM BIRYANI</text>
+  <text x="600" y="746" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#2A2A2A" fill-opacity="0.72">HOUSE SPECIALTY · RELAX KITCHEN</text>
 </svg>

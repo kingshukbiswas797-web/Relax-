@@ -1,34 +1,39 @@
 import * as React from "react";
 
 export interface PageHeaderProps {
+  eyebrow?: string;
   title: string;
   description?: string;
   action?: React.ReactNode;
-  className?: string;
 }
 
 export function PageHeader({
+  eyebrow,
   title,
   description,
   action,
-  className = "",
 }: PageHeaderProps) {
   return (
-    <section
-      className={`border-b border-[#E6DDD0] bg-[#FAF6F0]/70 ${className}`.trim()}
-    >
-      <div className="mx-auto flex max-w-7xl flex-col gap-5 px-4 py-10 sm:px-6 md:flex-row md:items-end md:justify-between lg:px-8 lg:py-14">
-        <div className="max-w-3xl space-y-3">
-          <h1 className="font-serif text-3xl font-semibold tracking-tight text-[#4A3728] sm:text-4xl lg:text-5xl">
-            {title}
-          </h1>
-          {description && (
-            <p className="text-base leading-relaxed text-[#5C534B] sm:text-lg">
-              {description}
-            </p>
-          )}
+    <section className="border-b border-[#4A3728]/15 bg-[#EDE4D7]/55">
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-12 lg:px-8">
+        <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
+          <div className="max-w-3xl space-y-2.5">
+            {eyebrow ? (
+              <p className="text-xs font-semibold tracking-wider text-[#A44A3F]">
+                {eyebrow}
+              </p>
+            ) : null}
+            <h1 className="font-serif text-4xl font-semibold tracking-tight text-[#4A3728] sm:text-5xl">
+              {title}
+            </h1>
+            {description ? (
+              <p className="text-base leading-relaxed text-[#2A2A2A]/85 sm:text-lg">
+                {description}
+              </p>
+            ) : null}
+          </div>
+          {action ? <div className="shrink-0">{action}</div> : null}
         </div>
-        {action && <div className="shrink-0">{action}</div>}
       </div>
     </section>
   );

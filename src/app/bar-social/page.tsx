@@ -1,260 +1,163 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Check, Clock, MapPin, Sparkles, Utensils, Wine } from "lucide-react";
+import { ArrowRight, Check, Info, Sparkles } from "lucide-react";
 import { PageHeader } from "@/components/layout";
-import { loadBarSocialPageData } from "@/components/sections";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  SlotImage,
-  UnconfiguredNotice,
-  buttonVariants,
-} from "@/components/ui";
+import { getBarSocialPageData } from "@/components/sections/public-data";
+import { Badge, Card, CardContent, ErrorState, SlotImage } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Bar & Social Space",
   description:
-    "Discover the evening lounge and social dining space at Relax in Tehatta, Nadia — comfortable seating, warm atmosphere, and full kitchen dining access.",
+    "Explore the Bar & Social Space at Relax in Tehatta, West Bengal—a composed lounge atmosphere for evening conversations and social gatherings.",
+  alternates: {
+    canonical: "/bar-social",
+  },
 };
 
 export default async function BarSocialPage() {
-  const { businessInfo, imageSlots, barSocialContent } =
-    await loadBarSocialPageData();
+  const result = await getBarSocialPageData();
+  const { barSocialArea, barSocialConfig, businessInfo, imageSlotOverrides } =
+    result.data;
 
-  const barSlot = imageSlots.bar_social;
+  const summaryText =
+    businessInfo.barSocialSummary ||
+    barSocialArea?.description ||
+    barSocialConfig.overview;
+
+  const highlights =
+    barSocialArea?.highlights && barSocialArea.highlights.length > 0
+      ? barSocialArea.highlights
+      : barSocialConfig.highlights;
+
+  const disclaimerText =
+    businessInfo.barSocialDisclaimer || barSocialConfig.note;
 
   return (
-    <>
+    <div className="bg-[#F5EFE6]">
       <PageHeader
-        title="Bar & Social Space"
-        description={barSocialContent.headline}
+        eyebrow="Lounge & Social Atmosphere"
+        title={barSocialConfig.headline || "Bar & Social Space"}
+        description={
+          barSocialArea?.shortTagline ||
+          barSocialConfig.subheading ||
+          "An unhurried lounge setting in Tehatta for evening conversations and social gatherings."
+        }
         action={
           <Link
-            href="/dining#reserve-table"
-            className={buttonVariants({ variant: "primary", size: "md" })}
+            href="/contact"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#A44A3F] px-5 py-2.5 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#8E3E34]"
           >
-            Reserve Evening Seating
+            <span>Contact Hospitality Team</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         }
       />
 
-      {/* Evening Lounge Showcase */}
-      <section
-        aria-labelledby="bar-social-overview-heading"
-        className="border-b border-[#E6DDD0] bg-[#36271C] py-12 text-[#FAF6F0] sm:py-16 lg:py-20"
-      >
-        <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:px-8">
-          <div className="lg:col-span-7">
-            <div className="overflow-hidden rounded-xl border border-[#D5C8B6]/25 bg-[#4A3728] p-2.5 shadow-[0_16px_40px_rgba(0,0,0,0.25)]">
+      <div className="mx-auto max-w-7xl space-y-12 px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+        {!result.ok ? (
+          <ErrorState
+            title="Unable to load Bar & Social Space details"
+            description={
+              result.error ||
+              "CMS configuration could not be reached right now."
+            }
+          />
+        ) : null}
+
+        <section className="grid items-center gap-10 lg:grid-cols-12">
+          <div className="lg:col-span-6">
+            <div className="overflow-hidden rounded-2xl border border-[#4A3728]/20 bg-[#FAF6F0] p-2.5">
               <SlotImage
-                slotKey="bar_social"
-                src={barSlot.imageUrl}
-                alt={barSlot.altText}
-                aspectRatio="16:10"
-                priority
-                className="rounded-lg"
+                slotKey={barSocialArea?.slotKey || "bar_social"}
+                overrides={imageSlotOverrides}
+                src={barSocialArea?.imageUrl}
+                alt={
+                  barSocialArea?.imageAlt ||
+                  "Bar and Social Space lounge at Relax, Tehatta"
+                }
+                aspectRatio="4:3"
+                roundedClassName="rounded-xl"
               />
             </div>
           </div>
 
-          <div className="space-y-5 lg:col-span-5">
-            <div className="inline-flex items-center gap-2 text-sm font-medium text-[#D4B483]">
-              <Wine className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                {businessInfo.name}, {businessInfo.locality}
-              </span>
+          <div className="space-y-6 lg:col-span-6">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="mocha">
+                <Sparkles className="h-3 w-3" aria-hidden="true" />
+                {barSocialArea?.name || "Bar & Social Space"}
+              </Badge>
+              {barSocialArea?.isAirConditioned ? (
+                <Badge variant="oat">Air Conditioned Lounge</Badge>
+              ) : null}
             </div>
 
-            <h2
-              id="bar-social-overview-heading"
-              className="font-serif text-3xl font-semibold tracking-tight text-[#FAF6F0] sm:text-4xl"
-            >
-              {barSocialContent.headline}
-            </h2>
-
-            <p className="text-base leading-relaxed text-[#E6DDD0]">
-              {barSocialContent.description}
-            </p>
-
-            {businessInfo.barNote && (
-              <p className="rounded-lg border border-[#D5C8B6]/20 bg-[#4A3728]/70 p-4 text-sm leading-relaxed text-[#E6DDD0]">
-                {businessInfo.barNote}
+            <div className="space-y-3">
+              <h2 className="font-serif text-3xl font-semibold text-[#4A3728] sm:text-4xl">
+                Unhurried Evenings in {businessInfo.locality}
+              </h2>
+              <p className="text-base leading-relaxed text-[#2A2A2A]/85">
+                {summaryText}
               </p>
-            )}
+              {barSocialArea?.description &&
+              barSocialArea.description !== summaryText ? (
+                <p className="text-sm leading-relaxed text-[#2A2A2A]/80">
+                  {barSocialArea.description}
+                </p>
+              ) : null}
+            </div>
 
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            {highlights.length > 0 ? (
+              <Card tone="warm">
+                <CardContent className="space-y-3 p-5">
+                  <h3 className="font-serif text-xl font-semibold text-[#4A3728]">
+                    Space Highlights
+                  </h3>
+                  <ul className="space-y-2 text-sm text-[#2A2A2A]/85">
+                    {highlights.map((item) => (
+                      <li key={item} className="flex items-start gap-2.5">
+                        <Check
+                          className="mt-0.5 h-4 w-4 shrink-0 text-[#7B8B6F]"
+                          aria-hidden="true"
+                        />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </CardContent>
+              </Card>
+            ) : null}
+
+            {disclaimerText ? (
+              <div className="flex items-start gap-3 rounded-xl border border-[#4A3728]/18 bg-[#FAF6F0] p-4 text-xs leading-relaxed text-[#2A2A2A]/80">
+                <Info
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[#4A3728]"
+                  aria-hidden="true"
+                />
+                <p>{disclaimerText}</p>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap gap-3 pt-1">
               <Link
-                href="/dining#reserve-table"
-                className={buttonVariants({ variant: "primary", size: "md" })}
+                href="/menu"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#4A3728] px-5 py-2.5 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#3A2B1F]"
               >
-                Reserve a Table
+                <span>View Kitchen Starters &amp; Menu</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
               <Link
-                href="/contact"
-                className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-[#D5C8B6]/50 px-5 py-2.5 text-sm font-medium text-[#FAF6F0] transition-colors hover:border-[#FAF6F0] hover:bg-[#4A3728]"
+                href="/dining"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#4A3728]/30 px-5 py-2.5 text-sm font-medium text-[#4A3728] transition-colors hover:bg-[#4A3728]/8"
               >
-                Contact &amp; Enquiries
+                <span>Explore Dining Spaces</span>
               </Link>
             </div>
           </div>
-        </div>
-      </section>
-
-      {/* Atmosphere Highlights & Seating */}
-      <section
-        aria-labelledby="bar-social-highlights-heading"
-        className="border-b border-[#E6DDD0] bg-[#F5EFE6] py-12 sm:py-16 lg:py-20"
-      >
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="max-w-2xl space-y-3">
-            <h2
-              id="bar-social-highlights-heading"
-              className="font-serif text-3xl font-semibold tracking-tight text-[#4A3728] sm:text-4xl"
-            >
-              Lounge Atmosphere &amp; Hospitality
-            </h2>
-            <p className="text-base leading-relaxed text-[#5C534B]">
-              Crafted as a calm social space where guests can settle in for
-              evening conversation and enjoy dishes directly from our kitchen.
-            </p>
-          </div>
-
-          <div className="mt-10 grid gap-6 md:grid-cols-3">
-            {barSocialContent.highlights.map((highlight, idx) => {
-              const Icon =
-                idx === 0 ? Sparkles : idx === 1 ? Wine : Utensils;
-
-              return (
-                <Card key={highlight}>
-                  <CardHeader>
-                    <Icon
-                      className="mb-2 h-5 w-5 text-[#A44A3F]"
-                      aria-hidden="true"
-                    />
-                    <CardTitle>{highlight}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <CardDescription>
-                      Designed for unhurried gatherings in Tehatta with
-                      attentive table service from the Relax team.
-                    </CardDescription>
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
-
-          <div className="mt-10 grid gap-6 lg:grid-cols-12">
-            <Card elevated className="lg:col-span-7">
-              <CardHeader>
-                <CardTitle>Timings, Offerings &amp; Enquiries</CardTitle>
-                <CardDescription>
-                  Updated directly by Relax staff through the property CMS.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-start gap-3 text-sm text-[#2A2A2A]">
-                  <Clock
-                    className="mt-0.5 h-4 w-4 shrink-0 text-[#4B5941]"
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="font-medium text-[#4A3728]">
-                      Operating Hours
-                    </p>
-                    <p className="text-[#5C534B]">
-                      {businessInfo.openingHoursSummary ||
-                        "Hours to be confirmed in CMS"}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3 text-sm text-[#2A2A2A]">
-                  <MapPin
-                    className="mt-0.5 h-4 w-4 shrink-0 text-[#A44A3F]"
-                    aria-hidden="true"
-                  />
-                  <div>
-                    <p className="font-medium text-[#4A3728]">Location</p>
-                    <p className="text-[#5C534B]">{businessInfo.addressLine}</p>
-                  </div>
-                </div>
-
-                <UnconfiguredNotice
-                  label="Lounge Offerings & Seating Notes"
-                  detail={barSocialContent.timingsNote}
-                />
-              </CardContent>
-            </Card>
-
-            <Card className="flex flex-col justify-between bg-[#FAF6F0] lg:col-span-5">
-              <CardHeader>
-                <CardTitle>Plan Your Evening Visit</CardTitle>
-                <CardDescription>
-                  Prefer dining in our AC halls, private cottages, or garden
-                  lawn alongside your evening visit? Send a table reservation
-                  enquiry or reach out directly.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <ul className="space-y-2 text-sm text-[#2A2A2A]">
-                  <li className="flex items-center gap-2">
-                    <Check
-                      className="h-4 w-4 shrink-0 text-[#4B5941]"
-                      aria-hidden="true"
-                    />
-                    <span>Full restaurant &amp; tandoor kitchen access</span>
-                  </li>
-                  <li className="flex items-center gap-2">
-                    <Check
-                      className="h-4 w-4 shrink-0 text-[#4B5941]"
-                      aria-hidden="true"
-                    />
-                    <span>Staff-confirmed seating reservations</span>
-                  </li>
-                </ul>
-                <div className="flex flex-col gap-2.5 pt-2">
-                  <Link
-                    href="/dining#reserve-table"
-                    className={buttonVariants({
-                      variant: "primary",
-                      size: "md",
-                      className: "w-full",
-                    })}
-                  >
-                    Reserve a Table
-                  </Link>
-                  <Link
-                    href="/contact"
-                    className={buttonVariants({
-                      variant: "outline",
-                      size: "md",
-                      className: "w-full",
-                    })}
-                  >
-                    Contact Relax
-                  </Link>
-                  <Link
-                    href="/menu"
-                    className={buttonVariants({
-                      variant: "ghost",
-                      size: "md",
-                      className: "w-full",
-                    })}
-                  >
-                    Browse Kitchen Menu
-                  </Link>
-                </div>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      </section>
-    </>
+        </section>
+      </div>
+    </div>
   );
 }

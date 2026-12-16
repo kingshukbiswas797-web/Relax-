@@ -1,257 +1,310 @@
-import {
-  isValidImageSlotKey,
-  type ImageSlotKey,
-} from "@/lib/image-slots";
+import type {
+  DietaryType,
+  DiningAreaType,
+  GalleryCategory,
+  PromotionType,
+  SocialPlatform,
+} from "@prisma/client";
+import type { RoomAvailabilitySummary } from "@/lib/booking-engine";
+import type { SlotMediaOverride } from "@/lib/image-slots";
 
-export type DietaryTypeValue = "VEG" | "NON_VEG" | "VEGAN" | "EGG";
-export type DiningAreaTypeValue =
-  | "AC_DINING"
-  | "INDOOR_DINING"
-  | "COTTAGE_DINING"
-  | "GARDEN_LAWN";
+export type OpeningHourEntry = {
+  label: string;
+  hours: string;
+  isClosed: boolean;
+};
 
-export interface PublicBusinessInfo {
-  name: string;
-  tagline: string;
-  storySummary: string;
-  addressLine: string;
+export type PublicBusinessInfo = {
+  businessName: string;
+  tagline: string | null;
+  shortIntro: string | null;
+  aboutStory: string | null;
+  addressLine: string | null;
   locality: string;
   district: string;
   state: string;
   country: string;
   postalCode: string | null;
-  phonePrimary: string | null;
-  phoneSecondary: string | null;
+  primaryPhone: string | null;
+  secondaryPhone: string | null;
   whatsappNumber: string | null;
-  emailPublic: string | null;
-  openingHoursSummary: string | null;
+  publicEmail: string | null;
   googleMapsUrl: string | null;
   googleMapsEmbedUrl: string | null;
-  hasBarSpace: boolean;
-  barNote: string | null;
-}
+  latitude: number | null;
+  longitude: number | null;
+  openingHours: OpeningHourEntry[];
+  barSocialSummary: string | null;
+  barSocialDisclaimer: string | null;
+  checkInTime: string | null;
+  checkOutTime: string | null;
+};
 
-export interface HomepageSectionsCopy {
-  heroTitle: string;
-  heroSubtitle: string;
+export type PublicSocialLink = {
+  id: string;
+  platform: SocialPlatform;
+  label: string;
+  url: string;
+  handle: string | null;
+  displayOrder: number;
+};
+
+export type HeroContentConfig = {
+  eyebrow: string;
+  headline: string;
+  subheadline: string;
+  primaryCtaLabel: string;
+  primaryCtaHref: string;
+  secondaryCtaLabel: string;
+  secondaryCtaHref: string;
+};
+
+export type HomepageSectionsConfig = {
   biryaniSpotlightTitle: string;
   biryaniSpotlightSubtitle: string;
   diningSectionTitle: string;
   diningSectionSubtitle: string;
   roomsSectionTitle: string;
   roomsSectionSubtitle: string;
-}
+  showPromotionsStrip: boolean;
+  showReviewsSection: boolean;
+};
 
-export interface BarSocialCopy {
+export type BarSocialConfig = {
   headline: string;
-  description: string;
+  subheading: string;
+  overview: string;
   highlights: string[];
-  timingsNote: string;
-}
+  note: string | null;
+};
 
-export interface PublicMenuCategory {
+export type SeoGlobalConfig = {
+  siteTitle: string;
+  titleTemplate: string;
+  defaultDescription: string;
+};
+
+export type ImageSlotOverridesMap = Record<string, SlotMediaOverride>;
+
+export type PublicMenuCategory = {
   id: string;
   name: string;
   slug: string;
   description: string | null;
+  imageUrl: string | null;
+  imageAlt: string | null;
+  slotKey: string | null;
   displayOrder: number;
   isFeatured: boolean;
   itemCount: number;
-}
+};
 
-export interface PublicMenuItem {
+export type PublicMenuItem = {
   id: string;
   categoryId: string;
+  categoryName: string;
+  categorySlug: string;
   name: string;
   slug: string;
-  description: string;
-  price: number | null;
-  priceNote: string | null;
+  description: string | null;
+  priceInPaise: number | null;
   currency: string;
-  imageUrl: string | null;
-  imageSlotKey: string | null;
-  isAvailable: boolean;
+  priceDisplayLabel: string | null;
+  dietaryType: DietaryType;
+  specialTags: string[];
+  spiceLevel: number | null;
   isFeatured: boolean;
-  isSpecialRecommendation: boolean;
-  dietaryType: DietaryTypeValue;
-  spiceLevel: string | null;
-  tags: string[];
+  isRecommended: boolean;
+  imageUrl: string | null;
+  imageAlt: string | null;
+  slotKey: string | null;
   displayOrder: number;
-  category: {
-    id: string;
-    name: string;
-    slug: string;
-    isFeatured: boolean;
-  };
-}
+};
 
-export interface PublicDiningArea {
+export type PublicDiningArea = {
   id: string;
   name: string;
   slug: string;
-  areaType: DiningAreaTypeValue;
-  description: string;
+  areaType: DiningAreaType;
+  shortTagline: string | null;
+  description: string | null;
+  highlights: string[];
   capacity: number | null;
-  seatingNotes: string | null;
-  features: string[];
+  minPartySize: number | null;
+  maxPartySize: number | null;
+  isAirConditioned: boolean;
+  isReservable: boolean;
+  isFeatured: boolean;
   imageUrl: string | null;
-  imageSlotKey: string | null;
-  isAc: boolean;
+  imageAlt: string | null;
+  slotKey: string | null;
   displayOrder: number;
-}
+};
 
-export interface PublicRoom {
+export type PublicRoom = {
   id: string;
   name: string;
   slug: string;
-  description: string;
-  isAc: boolean;
-  bedConfiguration: string;
-  maxOccupancy: number | null;
+  roomType: string;
+  shortDescription: string | null;
+  description: string | null;
+  amenities: string[];
+  bedConfiguration: string | null;
   totalUnits: number | null;
-  facilities: string[];
-  photos: string[];
-  imageSlotKey: string | null;
-  pricePerNight: number | null;
-  priceNote: string | null;
-  availabilityNote: string | null;
+  maxAdults: number | null;
+  maxChildren: number | null;
+  maxOccupancy: number | null;
+  pricePerNightInPaise: number | null;
+  currency: string;
+  isAirConditioned: boolean;
   isFeatured: boolean;
-}
+  imageUrl: string | null;
+  imageAlt: string | null;
+  slotKey: string | null;
+  displayOrder: number;
+  availabilitySummary?: RoomAvailabilitySummary;
+};
 
-export interface PublicGalleryItem {
+export type PublicGalleryImage = {
   id: string;
   title: string;
-  altText: string;
   caption: string | null;
-  category: string;
+  altText: string;
+  category: GalleryCategory;
+  slotKey: string | null;
   imageUrl: string;
-  imageSlotKey: string | null;
   aspectRatio: string;
+  width: number | null;
+  height: number | null;
   isFeatured: boolean;
-}
+  displayOrder: number;
+};
 
-export interface PublicTestimonial {
+export type PublicTestimonial = {
   id: string;
   guestName: string;
   guestLocation: string | null;
   visitContext: string | null;
-  rating: number | null;
+  rating: number;
+  title: string | null;
   comment: string;
   isFeatured: boolean;
   createdAt: string;
-}
+};
 
-export interface PublicPromotion {
+export type PublicReviewStats = {
+  totalApproved: number;
+  averageRating: number | null;
+  breakdown: Record<1 | 2 | 3 | 4 | 5, number>;
+};
+
+export type PublicPromotion = {
   id: string;
   title: string;
   slug: string;
-  subtitle: string | null;
-  description: string;
   badgeText: string | null;
-  promotionType: string;
+  summary: string;
+  description: string | null;
+  promoType: PromotionType;
+  promoCode: string | null;
+  discountLabel: string | null;
   imageUrl: string | null;
-  ctaLabel: string | null;
-  ctaHref: string | null;
-}
-
-export const FALLBACK_BUSINESS_INFO: PublicBusinessInfo = {
-  name: "Relax",
-  tagline: "Dining, Cottages, Garden & Family Stays in Tehatta",
-  storySummary:
-    "Relax brings together slow-cooked culinary traditions, five distinct dining spaces—from climate-controlled AC halls to private cottages and an open lawn—and comfortable family AC accommodation in Tehatta, Nadia, West Bengal.",
-  addressLine: "Tehatta, Nadia, West Bengal (Exact landmark editable in CMS)",
-  locality: "Tehatta",
-  district: "Nadia",
-  state: "West Bengal",
-  country: "India",
-  postalCode: null,
-  phonePrimary: null,
-  phoneSecondary: null,
-  whatsappNumber: null,
-  emailPublic: null,
-  openingHoursSummary: null,
-  googleMapsUrl: "https://maps.google.com/?q=Tehatta,Nadia,West+Bengal",
-  googleMapsEmbedUrl: null,
-  hasBarSpace: true,
-  barNote:
-    "An inviting evening lounge and social dining space at Relax, Tehatta. Offerings and timings can be configured in the CMS.",
+  imageAlt: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  isFeatured: boolean;
 };
 
-export const FALLBACK_HOMEPAGE_SECTIONS: HomepageSectionsCopy = {
-  heroTitle: "Unhurried Hospitality in the Heart of Tehatta",
-  heroSubtitle:
-    "Signature dum biryani, five thoughtful dining settings, an evening social lounge, and calm family AC stays under one roof.",
-  biryaniSpotlightTitle: "Slow-Cooked Dum Biryani, Crafted Daily",
-  biryaniSpotlightSubtitle:
-    "Fragrant aged basmati, balanced spices, and patient dum cooking form the heart of our kitchen.",
-  diningSectionTitle: "Five Ways to Dine at Relax",
-  diningSectionSubtitle:
-    "Choose climate-controlled AC dining halls, airy indoor seating, private rustic cottages, or the open garden lawn.",
-  roomsSectionTitle: "Family AC Accommodation",
-  roomsSectionSubtitle:
-    "Restful air-conditioned rooms in Tehatta with enquiry-based booking confirmed directly by our staff.",
+export type LoaderResult<T> = {
+  ok: boolean;
+  data: T;
+  error?: string;
 };
 
-export const FALLBACK_BAR_SOCIAL: BarSocialCopy = {
-  headline: "An Inviting Evening Lounge & Social Dining Space",
-  description:
-    "Designed for unhurried conversation, comfortable seating, and warm evening lighting—our social dining lounge complements the restaurant and garden spaces at Relax.",
-  highlights: [
-    "Comfortable lounge and table seating",
-    "Warm, relaxed evening atmosphere",
-    "Full access to our kitchen and tandoor menu",
-  ],
-  timingsNote:
-    "Evening lounge timings and offerings can be updated by Relax staff in the CMS.",
+export type PublicLayoutData = {
+  businessInfo: PublicBusinessInfo;
+  socialLinks: PublicSocialLink[];
+  seoGlobal: SeoGlobalConfig;
+  imageSlotOverrides: ImageSlotOverridesMap;
+  reviewStats: PublicReviewStats;
 };
 
-export function formatMenuPrice(
-  price: number | null,
-  priceNote: string | null,
-  currency = "INR"
-): string {
-  if (price !== null && Number.isFinite(price)) {
-    const formatted = new Intl.NumberFormat("en-IN", {
-      maximumFractionDigits: price % 1 === 0 ? 0 : 2,
-    }).format(price);
-    return currency === "INR" ? `₹${formatted}` : `${currency} ${formatted}`;
-  }
-  return priceNote && priceNote.trim()
-    ? priceNote.trim()
-    : "Price available on request";
-}
+export type HomePageData = {
+  businessInfo: PublicBusinessInfo;
+  socialLinks: PublicSocialLink[];
+  heroContent: HeroContentConfig;
+  homepageSections: HomepageSectionsConfig;
+  barSocialConfig: BarSocialConfig;
+  imageSlotOverrides: ImageSlotOverridesMap;
+  biryaniItems: PublicMenuItem[];
+  featuredCategories: PublicMenuCategory[];
+  recommendedItems: PublicMenuItem[];
+  diningAreas: PublicDiningArea[];
+  rooms: PublicRoom[];
+  activePromotions: PublicPromotion[];
+  featuredGallery: PublicGalleryImage[];
+  approvedReviews: PublicTestimonial[];
+  reviewStats: PublicReviewStats;
+};
 
-export function formatRoomTariff(
-  pricePerNight: number | null,
-  priceNote: string | null
-): string {
-  if (pricePerNight !== null && Number.isFinite(pricePerNight)) {
-    const formatted = new Intl.NumberFormat("en-IN", {
-      maximumFractionDigits: pricePerNight % 1 === 0 ? 0 : 2,
-    }).format(pricePerNight);
-    return `₹${formatted} per night`;
-  }
-  return priceNote && priceNote.trim()
-    ? priceNote.trim()
-    : "Tariff available on enquiry";
-}
+export type AboutPageData = {
+  businessInfo: PublicBusinessInfo;
+  imageSlotOverrides: ImageSlotOverridesMap;
+  diningAreasCount: number;
+  categoriesCount: number;
+};
 
-export function resolveDiningSlotKey(area: {
-  areaType: string;
-  imageSlotKey: string | null;
-}): ImageSlotKey {
-  if (area.imageSlotKey && isValidImageSlotKey(area.imageSlotKey)) {
-    return area.imageSlotKey;
-  }
-  switch (area.areaType) {
-    case "AC_DINING":
-      return "ac_dining";
-    case "COTTAGE_DINING":
-      return "cottage_dining";
-    case "GARDEN_LAWN":
-      return "garden_lawn";
-    case "INDOOR_DINING":
-    default:
-      return "interiors";
-  }
-}
+export type MenuPageData = {
+  categories: PublicMenuCategory[];
+  items: PublicMenuItem[];
+  recommendedItems: PublicMenuItem[];
+  imageSlotOverrides: ImageSlotOverridesMap;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
+export type DiningPageData = {
+  diningAreas: PublicDiningArea[];
+  imageSlotOverrides: ImageSlotOverridesMap;
+};
+
+export type RoomsPageData = {
+  rooms: PublicRoom[];
+  businessInfo: PublicBusinessInfo;
+  imageSlotOverrides: ImageSlotOverridesMap;
+  availabilityQueryError?: string;
+};
+
+export type BarSocialPageData = {
+  barSocialArea: PublicDiningArea | null;
+  barSocialConfig: BarSocialConfig;
+  businessInfo: PublicBusinessInfo;
+  imageSlotOverrides: ImageSlotOverridesMap;
+};
+
+export type GalleryPageData = {
+  images: PublicGalleryImage[];
+  imageSlotOverrides: ImageSlotOverridesMap;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  categoryCounts: Partial<Record<GalleryCategory, number>>;
+};
+
+export type ReviewsPageData = {
+  reviews: PublicTestimonial[];
+  stats: PublicReviewStats;
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+};
+
+export type ContactPageData = {
+  businessInfo: PublicBusinessInfo;
+  socialLinks: PublicSocialLink[];
+  imageSlotOverrides: ImageSlotOverridesMap;
+};

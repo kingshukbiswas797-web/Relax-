@@ -1,7 +1,7 @@
 import fs from "node:fs";
-import { defineConfig } from "@playwright/test";
+import { defineConfig, devices } from "@playwright/test";
 
-// Ensure local Playwright webServer polling & browser never route 127.0.0.1 through system HTTP proxies
+// Clear loopback proxy variables inherited from the host session so localhost tests connect directly
 delete process.env.http_proxy;
 delete process.env.https_proxy;
 delete process.env.HTTP_PROXY;
@@ -9,27 +9,64 @@ delete process.env.HTTPS_PROXY;
 process.env.NO_PROXY = "127.0.0.1,localhost";
 process.env.no_proxy = "127.0.0.1,localhost";
 
-const DEFAULT_CHROME_PATH = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe";
-const candidateChromePath = process.env.CHROME_EXECUTABLE_PATH || DEFAULT_CHROME_PATH;
-const executablePath = fs.existsSync(candidateChromePath) ? candidateChromePath : undefined;
+function detectLocalBrowserExecutable() {
+  const candidates = [
+    process.env.CHROME_EXECUTABLE_PATH,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  ].filter((p): p is string => Boolean(p && p.trim().length > 0));
 
-const inheritedEnv: Record<string, string> = {};
-for (const [k, v] of Object.entries(process.env)) {
-  if (v !== undefined) {
-    inheritedEnv[k] = v;
+  for (const candidate of candidates) {
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
   }
+  return undefined;
+}
+
+const isWindows = process.platform === "win32";
+const npmCmd = isWindows ? "npm.cmd" : "npm";
+const npxCmd = isWindows ? "npx.cmd" : "npx";
+const port = Number.parseInt(process.env.PLAYWRIGHT_PORT || "3100", 10) || 3100;
+const baseURL = process.env.PLAYWRIGHT_BASE_URL || `http://127.0.0.1:${port}`;
+const executablePath = detectLocalBrowserExecutable();
+
+function buildSanitizedServerEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (typeof v !== "string") continue;
+    if (["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"].includes(k)) {
+      continue;
+    }
+    env[k] = v;
+  }
+  env.NO_PROXY = "127.0.0.1,localhost";
+  env.no_proxy = "127.0.0.1,localhost";
+  env.PORT = String(port);
+  env.NEXT_PUBLIC_SITE_URL = baseURL;
+  if (!env.AUTH_SECRET || env.AUTH_SECRET.length < 32) {
+    env.AUTH_SECRET = "relax-tehatta-e2e-test-auth-secret-minimum-32-chars";
+  }
+  return env;
 }
 
 export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: false,
-  forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 1 : 0,
   workers: 1,
-  reporter: [["list"], ["html", { open: "never" }]],
-  timeout: 45_000,
+  retries: process.env.CI ? 1 : 0,
+  timeout: 60_000,
+  expect: {
+    timeout: 12_000,
+  },
+  reporter: [["list"]],
+  metadata: {
+    npmCmd,
+    npxCmd,
+  },
   use: {
-    baseURL: "http://127.0.0.1:3100",
+    baseURL,
     trace: "on-first-retry",
     screenshot: "only-on-failure",
     launchOptions: {
@@ -39,35 +76,28 @@ export default defineConfig({
   },
   projects: [
     {
-      name: "desktop",
+      name: "public-rubric",
+      testMatch: /public-navigation-and-rubric\.spec\.ts/,
       use: {
+        ...devices["Desktop Chrome"],
         viewport: { width: 1440, height: 900 },
       },
     },
     {
-      name: "tablet",
+      name: "interactive-flows",
+      testMatch: /interactive-and-admin-flows\.spec\.ts/,
+      dependencies: ["public-rubric"],
       use: {
-        viewport: { width: 768, height: 1024 },
-      },
-    },
-    {
-      name: "mobile",
-      use: {
-        viewport: { width: 375, height: 812 },
+        ...devices["Desktop Chrome"],
+        viewport: { width: 1440, height: 900 },
       },
     },
   ],
   webServer: {
-    command: "npx.cmd tsx prisma/seed.ts && npx.cmd next start -p 3100 -H 127.0.0.1",
-    url: "http://127.0.0.1:3100/api/health",
-    reuseExistingServer: false,
+    command: "node tests/e2e/start-e2e-server.mjs",
+    url: `${baseURL}/api/health`,
+    reuseExistingServer: !process.env.CI,
     timeout: 120_000,
-    env: {
-      ...inheritedEnv,
-      AUTH_SECRET:
-        process.env.AUTH_SECRET || "relax-e2e-local-secret-change-in-prod-2026",
-      RATE_LIMIT_FORM_MAX: process.env.RATE_LIMIT_FORM_MAX || "50",
-      RATE_LIMIT_LOGIN_MAX: process.env.RATE_LIMIT_LOGIN_MAX || "50",
-    },
+    env: buildSanitizedServerEnv(),
   },
 });

@@ -1,66 +1,86 @@
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { getOptionalAdminSession, requireAdminSession } from "@/lib/auth";
+import crypto from "node:crypto";
+import { NextRequest } from "next/server";
+import { AppError, created, handleRouteError, ok } from "@/lib/api-response";
+import { getOptionalRequestAdmin, requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { slugify } from "@/lib/sanitize";
-import { diningAreaCreateSchema } from "@/lib/validators";
+import { createDiningAreaSchema, optionalBooleanQuerySchema } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: Request) {
-  try {
-    const { searchParams } = new URL(req.url);
-    const wantsInactive = searchParams.get("includeInactive") === "true";
+async function resolveUniqueDiningAreaSlug(
+  name: string,
+  explicitSlug?: string
+): Promise<string> {
+  if (explicitSlug) return explicitSlug;
+  const base = slugify(name) || `dining-area-${Date.now()}`;
+  const existing = await prisma.diningArea.findUnique({
+    where: { slug: base },
+    select: { id: true },
+  });
+  if (!existing) return base;
+  return `${base}-${crypto.randomBytes(2).toString("hex")}`;
+}
 
-    let includeInactive = false;
-    if (wantsInactive) {
-      const session = await getOptionalAdminSession(req);
-      includeInactive = Boolean(session);
+export async function GET(req: NextRequest) {
+  try {
+    const rawIncludeInactive = req.nextUrl.searchParams.get("includeInactive") ?? undefined;
+    const includeInactive = optionalBooleanQuerySchema.parse(rawIncludeInactive);
+
+    const admin = await getOptionalRequestAdmin(req);
+    if (includeInactive && !admin) {
+      throw new AppError(
+        401,
+        "UNAUTHORIZED",
+        "Authentication required to include inactive dining areas"
+      );
     }
 
     const areas = await prisma.diningArea.findMany({
-      where: includeInactive ? {} : { isActive: true },
+      where: includeInactive && admin ? undefined : { isActive: true },
       orderBy: [{ displayOrder: "asc" }, { name: "asc" }],
     });
 
-    return apiOk(areas);
-  } catch (err) {
-    return handleApiError(err);
+    return ok(areas);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/dining-areas");
   }
 }
 
 export async function POST(req: Request) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
+    await requireAuth(req);
+    const body = await req.json();
+    const parsed = createDiningAreaSchema.parse(body);
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
+    const slug = await resolveUniqueDiningAreaSlug(parsed.name, parsed.slug);
 
-    const parsed = diningAreaCreateSchema.parse(rawBody);
-    const slug = parsed.slug ?? slugify(parsed.name, 80);
-
-    const created = await prisma.diningArea.create({
+    const area = await prisma.diningArea.create({
       data: {
         name: parsed.name,
         slug,
         areaType: parsed.areaType,
-        description: parsed.description,
+        shortTagline: parsed.shortTagline ?? null,
+        description: parsed.description ?? null,
+        highlights: parsed.highlights,
         capacity: parsed.capacity ?? null,
-        seatingNotes: parsed.seatingNotes ?? null,
-        features: parsed.features,
-        imageUrl: parsed.imageUrl ?? null,
-        imageSlotKey: parsed.imageSlotKey ?? null,
-        isAc: parsed.isAc,
+        minPartySize: parsed.minPartySize ?? null,
+        maxPartySize: parsed.maxPartySize ?? null,
+        isAirConditioned: parsed.isAirConditioned,
+        isReservable: parsed.isReservable,
+        isFeatured: parsed.isFeatured,
         isActive: parsed.isActive,
+        imageUrl: parsed.imageUrl ?? null,
+        imageAlt: parsed.imageAlt ?? null,
+        slotKey: parsed.slotKey ?? null,
         displayOrder: parsed.displayOrder,
+        seoTitle: parsed.seoTitle ?? null,
+        seoDescription: parsed.seoDescription ?? null,
       },
     });
 
-    return apiOk(created, undefined, 201);
-  } catch (err) {
-    return handleApiError(err);
+    return created(area);
+  } catch (error) {
+    return handleRouteError(error, "POST /api/dining-areas");
   }
 }

@@ -1,71 +1,91 @@
 import Link from "next/link";
-import { Wine } from "lucide-react";
-import { SlotImage, buttonVariants } from "@/components/ui";
-import type { ResolvedImageSlot } from "@/lib/image-slots";
-import type { PublicBusinessInfo } from "./public-types";
+import { ArrowRight, Check, Sparkles } from "lucide-react";
+import type {
+  BarSocialConfig,
+  ImageSlotOverridesMap,
+  PublicBusinessInfo,
+} from "@/components/sections/public-types";
+import { Badge, SlotImage } from "@/components/ui";
 
 export interface BarSocialTeaserProps {
+  barSocialConfig: BarSocialConfig;
   businessInfo: PublicBusinessInfo;
-  barSlot: ResolvedImageSlot;
+  imageSlotOverrides: ImageSlotOverridesMap;
 }
 
 export function BarSocialTeaser({
+  barSocialConfig,
   businessInfo,
-  barSlot,
+  imageSlotOverrides,
 }: BarSocialTeaserProps) {
-  if (!businessInfo.hasBarSpace) {
-    return null;
-  }
-
   return (
-    <section
-      aria-labelledby="bar-social-teaser-heading"
-      className="border-b border-[#D5C8B6] bg-[#36271C] py-14 text-[#FAF6F0] sm:py-18 lg:py-20"
-    >
-      <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:px-8">
-        <div className="space-y-5 lg:col-span-6">
-          <div className="inline-flex items-center gap-2 text-sm font-medium text-[#E6DDD0]">
-            <Wine className="h-4 w-4 shrink-0 text-[#D4B483]" aria-hidden="true" />
-            <span>Evening Lounge &amp; Social Space</span>
+    <section className="border-b border-[#4A3728]/15 bg-[#F5EFE6] py-14 sm:py-18">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
+          <div className="space-y-5 lg:col-span-6">
+            <Badge variant="mocha">
+              <Sparkles className="h-3 w-3" aria-hidden="true" />
+              Lounge &amp; Social Space
+            </Badge>
+
+            <div className="space-y-3">
+              <h2 className="font-serif text-3xl font-semibold tracking-tight text-[#4A3728] sm:text-4xl">
+                {barSocialConfig.headline}
+              </h2>
+              <p className="text-base font-medium text-[#A44A3F]">
+                {barSocialConfig.subheading}
+              </p>
+              <p className="max-w-xl text-sm leading-relaxed text-[#2A2A2A]/85 sm:text-base">
+                {businessInfo.barSocialSummary || barSocialConfig.overview}
+              </p>
+            </div>
+
+            {barSocialConfig.highlights.length > 0 ? (
+              <ul className="space-y-2 text-sm text-[#2A2A2A]/85">
+                {barSocialConfig.highlights.map((item) => (
+                  <li key={item} className="flex items-start gap-2.5">
+                    <Check
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#7B8B6F]"
+                      aria-hidden="true"
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            {businessInfo.barSocialDisclaimer || barSocialConfig.note ? (
+              <p className="rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] px-4 py-3 text-xs leading-relaxed text-[#2A2A2A]/75">
+                {businessInfo.barSocialDisclaimer || barSocialConfig.note}
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap gap-3 pt-1">
+              <Link
+                href="/bar-social"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#4A3728] px-5 py-2.5 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#3A2B1F]"
+              >
+                <span>Explore Bar &amp; Social Space</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+              <Link
+                href="/contact"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#4A3728]/30 px-5 py-2.5 text-sm font-medium text-[#4A3728] transition-colors hover:bg-[#4A3728]/8"
+              >
+                <span>Enquire with Our Team</span>
+              </Link>
+            </div>
           </div>
 
-          <h2
-            id="bar-social-teaser-heading"
-            className="font-serif text-3xl font-semibold tracking-tight text-[#FAF6F0] sm:text-4xl"
-          >
-            Unwind After Dusk at Relax
-          </h2>
-
-          <p className="max-w-xl text-base leading-relaxed text-[#E6DDD0]">
-            {businessInfo.barNote ||
-              "An inviting evening lounge and social dining space at Relax, Tehatta, pairing comfortable seating with full access to our kitchen and tandoor menu."}
-          </p>
-
-          <div className="flex flex-wrap items-center gap-3 pt-2">
-            <Link
-              href="/bar-social"
-              className={buttonVariants({ variant: "primary", size: "md" })}
-            >
-              Explore Bar &amp; Social Space
-            </Link>
-            <Link
-              href="/dining#reserve-table"
-              className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-[#D5C8B6]/50 px-5 py-2.5 text-sm font-medium text-[#FAF6F0] transition-colors hover:border-[#FAF6F0] hover:bg-[#4A3728]"
-            >
-              Reserve Evening Seating
-            </Link>
-          </div>
-        </div>
-
-        <div className="lg:col-span-6">
-          <div className="overflow-hidden rounded-xl border border-[#D5C8B6]/25 bg-[#4A3728] p-2 shadow-[0_14px_36px_rgba(0,0,0,0.2)]">
-            <SlotImage
-              slotKey="bar_social"
-              src={barSlot.imageUrl}
-              alt={barSlot.altText}
-              aspectRatio="16:10"
-              className="rounded-lg"
-            />
+          <div className="lg:col-span-6">
+            <div className="overflow-hidden rounded-2xl border border-[#4A3728]/20 bg-[#FAF6F0] p-2.5">
+              <SlotImage
+                slotKey="bar_social"
+                overrides={imageSlotOverrides}
+                aspectRatio="4:3"
+                roundedClassName="rounded-xl"
+              />
+            </div>
           </div>
         </div>
       </div>

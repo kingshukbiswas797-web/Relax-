@@ -1,902 +1,918 @@
 "use client";
 
 import * as React from "react";
-import { Pencil, Plus, Search, Sparkles, Star, Trash2 } from "lucide-react";
+import type { AdminRole, DietaryType } from "@prisma/client";
+import { Pencil, Plus, Search, Trash2 } from "lucide-react";
+import {
+  createMenuCategoryAction,
+  createMenuItemAction,
+  deleteMenuCategoryAction,
+  deleteMenuItemAction,
+  updateMenuCategoryAction,
+  updateMenuItemAction,
+} from "@/app/admin/actions";
+import type {
+  AdminMenuCategoryRow,
+  AdminMenuItemRow,
+} from "@/components/admin/AdminTypes";
+import { ImageUploadField } from "@/components/admin/ImageUploadField";
 import {
   Badge,
   Button,
   Card,
   CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
   EmptyState,
-  ErrorState,
   Input,
   Modal,
-  Pagination,
   Select,
-  Skeleton,
   SlotImage,
   Textarea,
   useToast,
 } from "@/components/ui";
-import { AdminApiError, adminFetch, formatEnumLabel, formatInrPrice } from "./adminApi";
-import type { DietaryType, MenuCategoryDTO, MenuItemDTO, PaginationMeta } from "./AdminTypes";
-import { ImageUploadField } from "./ImageUploadField";
 
-const DIETARY_OPTIONS: Array<{ value: DietaryType; label: string }> = [
+export interface MenuManagerPanelProps {
+  currentUserRole: AdminRole;
+  categories: AdminMenuCategoryRow[];
+  menuItems: AdminMenuItemRow[];
+  onUpsertCategory: (row: AdminMenuCategoryRow) => void;
+  onDeleteCategory: (id: string) => void;
+  onUpsertItem: (row: AdminMenuItemRow) => void;
+  onDeleteItem: (id: string) => void;
+}
+
+const DIETARY_OPTIONS = [
   { value: "VEG", label: "Vegetarian" },
   { value: "NON_VEG", label: "Non-Vegetarian" },
+  { value: "EGG", label: "Contains Egg" },
   { value: "VEGAN", label: "Vegan" },
-  { value: "EGG", label: "Egg" },
 ];
 
-export function MenuManagerPanel() {
-  const { showToast } = useToast();
+const DIETARY_FILTER_OPTIONS = [
+  { value: "ALL", label: "All Dietary Types" },
+  ...DIETARY_OPTIONS,
+];
+
+function dietaryBadgeVariant(type: DietaryType) {
+  switch (type) {
+    case "VEG":
+      return "veg" as const;
+    case "NON_VEG":
+      return "nonveg" as const;
+    case "EGG":
+      return "egg" as const;
+    case "VEGAN":
+      return "vegan" as const;
+  }
+}
+
+function formatPaiseAsRupeesInput(paise: number | null): string {
+  if (paise === null || paise === undefined) return "";
+  return (paise / 100).toFixed(paise % 100 === 0 ? 0 : 2);
+}
+
+function parseRupeesToPaise(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return Math.round(num * 100);
+}
+
+export function MenuManagerPanel({
+  currentUserRole,
+  categories,
+  menuItems,
+  onUpsertCategory,
+  onDeleteCategory,
+  onUpsertItem,
+  onDeleteItem,
+}: MenuManagerPanelProps) {
+  const { pushToast } = useToast();
+  const isAdmin = currentUserRole === "ADMIN";
 
   const [subTab, setSubTab] = React.useState<"items" | "categories">("items");
-  const [categories, setCategories] = React.useState<MenuCategoryDTO[]>([]);
-  const [items, setItems] = React.useState<MenuItemDTO[]>([]);
-  const [meta, setMeta] = React.useState<PaginationMeta>({
-    page: 1,
-    limit: 24,
-    total: 0,
-    totalPages: 1,
-  });
-
-  const [filterCategory, setFilterCategory] = React.useState("");
-  const [filterDietary, setFilterDietary] = React.useState("");
-  const [searchInput, setSearchInput] = React.useState("");
-  const [appliedSearch, setAppliedSearch] = React.useState("");
-  const [page, setPage] = React.useState(1);
-
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+  const [categoryFilter, setCategoryFilter] = React.useState("ALL");
+  const [dietaryFilter, setDietaryFilter] = React.useState("ALL");
+  const [search, setSearch] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  const [busyId, setBusyId] = React.useState<string | null>(null);
 
   // Item modal state
   const [itemModalOpen, setItemModalOpen] = React.useState(false);
-  const [editingItem, setEditingItem] = React.useState<MenuItemDTO | null>(null);
-  const [itemSaving, setItemSaving] = React.useState(false);
-  const [itemFormError, setItemFormError] = React.useState<string | null>(null);
+  const [editingItemId, setEditingItemId] = React.useState<string | null>(null);
   const [itemForm, setItemForm] = React.useState({
-    categoryId: "",
+    categoryId: categories[0]?.id ?? "",
     name: "",
     description: "",
-    price: "",
-    priceNote: "",
-    imageUrl: "",
-    imageSlotKey: "food_categories",
+    priceRupees: "",
+    priceDisplayLabel: "",
     dietaryType: "VEG" as DietaryType,
+    specialTagsText: "",
     spiceLevel: "",
-    tagsText: "",
-    displayOrder: "0",
-    isAvailable: true,
     isFeatured: false,
-    isSpecialRecommendation: false,
+    isRecommended: false,
+    isAvailable: true,
+    isOrderable: false,
+    prepTimeMinutes: "",
+    taxRateBps: "",
+    imageUrl: "",
+    imageAlt: "",
+    slotKey: "",
+    displayOrder: "0",
   });
 
   // Category modal state
   const [catModalOpen, setCatModalOpen] = React.useState(false);
-  const [editingCat, setEditingCat] = React.useState<MenuCategoryDTO | null>(null);
-  const [catSaving, setCatSaving] = React.useState(false);
-  const [catFormError, setCatFormError] = React.useState<string | null>(null);
+  const [editingCatId, setEditingCatId] = React.useState<string | null>(null);
   const [catForm, setCatForm] = React.useState({
     name: "",
     description: "",
+    imageUrl: "",
+    imageAlt: "",
+    slotKey: "",
     displayOrder: "0",
-    isFeatured: false,
     isActive: true,
+    isFeatured: false,
   });
 
-  const loadCategories = React.useCallback(async () => {
-    const res = await adminFetch<MenuCategoryDTO[]>(
-      "/api/categories?includeInactive=true"
-    );
-    setCategories(res.data);
-    return res.data;
-  }, []);
-
-  const loadItems = React.useCallback(async () => {
-    const params = new URLSearchParams({
-      includeUnavailable: "true",
-      page: String(page),
-      limit: "24",
-    });
-    if (filterCategory) params.set("category", filterCategory);
-    if (filterDietary) params.set("dietary", filterDietary);
-    if (appliedSearch) params.set("search", appliedSearch);
-
-    const res = await adminFetch<MenuItemDTO[]>(`/api/menu?${params.toString()}`);
-    setItems(res.data);
-    if (res.meta) setMeta(res.meta);
-  }, [page, filterCategory, filterDietary, appliedSearch]);
-
-  const loadAll = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      await Promise.all([loadCategories(), loadItems()]);
-    } catch (err) {
-      setError(
-        err instanceof AdminApiError ? err.message : "Failed to load menu data."
+  const filteredItems = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return menuItems.filter((item) => {
+      if (categoryFilter !== "ALL" && item.categoryId !== categoryFilter) return false;
+      if (dietaryFilter !== "ALL" && item.dietaryType !== dietaryFilter) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        (item.description ?? "").toLowerCase().includes(q) ||
+        item.categoryName.toLowerCase().includes(q) ||
+        item.specialTags.some((t) => t.toLowerCase().includes(q))
       );
-    } finally {
-      setLoading(false);
-    }
-  }, [loadCategories, loadItems]);
+    });
+  }, [menuItems, categoryFilter, dietaryFilter, search]);
 
-  React.useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const params = new URLSearchParams({
-          includeUnavailable: "true",
-          page: String(page),
-          limit: "24",
-        });
-        if (filterCategory) params.set("category", filterCategory);
-        if (filterDietary) params.set("dietary", filterDietary);
-        if (appliedSearch) params.set("search", appliedSearch);
-
-        const [catRes, itemRes] = await Promise.all([
-          adminFetch<MenuCategoryDTO[]>("/api/categories?includeInactive=true"),
-          adminFetch<MenuItemDTO[]>(`/api/menu?${params.toString()}`),
-        ]);
-        if (!active) return;
-        setCategories(catRes.data);
-        setItems(itemRes.data);
-        if (itemRes.meta) setMeta(itemRes.meta);
-        setError(null);
-      } catch (err) {
-        if (!active) return;
-        setError(
-          err instanceof AdminApiError ? err.message : "Failed to load menu data."
-        );
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [page, filterCategory, filterDietary, appliedSearch]);
-
-  function openCreateItem() {
-    setEditingItem(null);
-    setItemFormError(null);
+  const openCreateItem = () => {
+    setEditingItemId(null);
     setItemForm({
       categoryId: categories[0]?.id ?? "",
       name: "",
       description: "",
-      price: "",
-      priceNote: "",
-      imageUrl: "",
-      imageSlotKey: "food_categories",
+      priceRupees: "",
+      priceDisplayLabel: "",
       dietaryType: "VEG",
+      specialTagsText: "",
       spiceLevel: "",
-      tagsText: "",
-      displayOrder: "0",
-      isAvailable: true,
       isFeatured: false,
-      isSpecialRecommendation: false,
+      isRecommended: false,
+      isAvailable: true,
+      isOrderable: false,
+      prepTimeMinutes: "",
+      taxRateBps: "",
+      imageUrl: "",
+      imageAlt: "",
+      slotKey: "",
+      displayOrder: String(menuItems.length + 1),
     });
     setItemModalOpen(true);
-  }
+  };
 
-  function openEditItem(item: MenuItemDTO) {
-    setEditingItem(item);
-    setItemFormError(null);
+  const openEditItem = (item: AdminMenuItemRow) => {
+    setEditingItemId(item.id);
     setItemForm({
       categoryId: item.categoryId,
       name: item.name,
-      description: item.description,
-      price: item.price !== null ? String(item.price) : "",
-      priceNote: item.priceNote ?? "",
-      imageUrl: item.imageUrl ?? "",
-      imageSlotKey: item.imageSlotKey ?? "food_categories",
+      description: item.description ?? "",
+      priceRupees: formatPaiseAsRupeesInput(item.priceInPaise),
+      priceDisplayLabel: item.priceDisplayLabel ?? "",
       dietaryType: item.dietaryType,
-      spiceLevel: item.spiceLevel ?? "",
-      tagsText: item.tags.join(", "),
-      displayOrder: String(item.displayOrder),
-      isAvailable: item.isAvailable,
+      specialTagsText: item.specialTags.join(", "),
+      spiceLevel: item.spiceLevel !== null ? String(item.spiceLevel) : "",
       isFeatured: item.isFeatured,
-      isSpecialRecommendation: item.isSpecialRecommendation,
+      isRecommended: item.isRecommended,
+      isAvailable: item.isAvailable,
+      isOrderable: item.isOrderable,
+      prepTimeMinutes:
+        item.prepTimeMinutes !== null ? String(item.prepTimeMinutes) : "",
+      taxRateBps: item.taxRateBps !== null ? String(item.taxRateBps) : "",
+      imageUrl: item.imageUrl ?? "",
+      imageAlt: item.imageAlt ?? "",
+      slotKey: item.slotKey ?? "",
+      displayOrder: String(item.displayOrder),
     });
     setItemModalOpen(true);
-  }
+  };
 
-  async function handleSaveItem(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setItemFormError(null);
-
-    const parsedPrice =
-      itemForm.price.trim() === "" ? null : Number(itemForm.price.trim());
-    if (parsedPrice !== null && (!Number.isFinite(parsedPrice) || parsedPrice < 0)) {
-      setItemFormError("Price must be blank or a valid non-negative number.");
-      return;
-    }
-
-    const tags = itemForm.tagsText
-      .split(",")
-      .map((t) => t.trim())
-      .filter(Boolean);
-
-    const body = {
-      categoryId: itemForm.categoryId,
-      name: itemForm.name.trim(),
-      description: itemForm.description.trim(),
-      price: parsedPrice,
-      priceNote: itemForm.priceNote.trim() || null,
-      imageUrl: itemForm.imageUrl.trim() || null,
-      imageSlotKey: itemForm.imageSlotKey.trim() || null,
-      dietaryType: itemForm.dietaryType,
-      spiceLevel: itemForm.spiceLevel.trim() || null,
-      tags,
-      displayOrder: Number(itemForm.displayOrder) || 0,
-      isAvailable: itemForm.isAvailable,
-      isFeatured: itemForm.isFeatured,
-      isSpecialRecommendation: itemForm.isSpecialRecommendation,
-    };
-
-    setItemSaving(true);
+  const handleSaveItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
     try {
-      if (editingItem) {
-        await adminFetch(`/api/menu/${editingItem.id}`, {
-          method: "PATCH",
-          body: JSON.stringify(body),
+      const payload = {
+        categoryId: itemForm.categoryId,
+        name: itemForm.name,
+        description: itemForm.description || null,
+        priceInPaise: parseRupeesToPaise(itemForm.priceRupees),
+        priceDisplayLabel: itemForm.priceDisplayLabel || null,
+        dietaryType: itemForm.dietaryType,
+        specialTags: itemForm.specialTagsText
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+        spiceLevel: itemForm.spiceLevel.trim()
+          ? Number.parseInt(itemForm.spiceLevel, 10)
+          : null,
+        isFeatured: itemForm.isFeatured,
+        isRecommended: itemForm.isRecommended,
+        isAvailable: itemForm.isAvailable,
+        isOrderable: itemForm.isOrderable,
+        prepTimeMinutes: itemForm.prepTimeMinutes.trim()
+          ? Number.parseInt(itemForm.prepTimeMinutes, 10)
+          : null,
+        taxRateBps: itemForm.taxRateBps.trim()
+          ? Number.parseInt(itemForm.taxRateBps, 10)
+          : null,
+        imageUrl: itemForm.imageUrl.trim() || null,
+        imageAlt: itemForm.imageAlt.trim() || null,
+        slotKey: itemForm.slotKey.trim() || null,
+        displayOrder: Number.parseInt(itemForm.displayOrder || "0", 10) || 0,
+      };
+
+      const res = editingItemId
+        ? await updateMenuItemAction(editingItemId, payload)
+        : await createMenuItemAction(payload);
+
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not save menu item",
+          description: res.error.message,
         });
-        showToast({ title: "Menu item updated", variant: "success" });
-      } else {
-        await adminFetch("/api/menu", {
-          method: "POST",
-          body: JSON.stringify(body),
-        });
-        showToast({ title: "Menu item created", variant: "success" });
+        return;
       }
+
+      onUpsertItem(res.data);
       setItemModalOpen(false);
-      await loadAll();
-    } catch (err) {
-      setItemFormError(
-        err instanceof AdminApiError ? err.message : "Failed to save menu item."
-      );
+      pushToast({
+        tone: "success",
+        title: editingItemId ? "Menu item updated" : "Menu item added",
+      });
     } finally {
-      setItemSaving(false);
+      setSaving(false);
     }
-  }
+  };
 
-  async function handleDeleteItem(item: MenuItemDTO) {
-    if (!window.confirm(`Delete "${item.name}" from the menu?`)) return;
+  const handleToggleItemFlag = async (
+    item: AdminMenuItemRow,
+    field: "isAvailable" | "isFeatured" | "isRecommended"
+  ) => {
+    setBusyId(item.id);
     try {
-      await adminFetch(`/api/menu/${item.id}`, { method: "DELETE" });
-      showToast({ title: `Deleted ${item.name}`, variant: "success" });
-      await loadAll();
-    } catch (err) {
-      showToast({
-        title: "Delete failed",
-        description: err instanceof AdminApiError ? err.message : "Unable to delete item.",
-        variant: "error",
+      const res = await updateMenuItemAction(item.id, {
+        [field]: !item[field],
       });
+      if (!res.ok) {
+        pushToast({ tone: "error", title: "Update failed", description: res.error.message });
+        return;
+      }
+      onUpsertItem(res.data);
+    } finally {
+      setBusyId(null);
     }
-  }
+  };
 
-  async function handleToggleAvailability(item: MenuItemDTO) {
+  const handleDeleteItem = async (item: AdminMenuItemRow) => {
+    setBusyId(item.id);
     try {
-      await adminFetch(`/api/menu/${item.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ isAvailable: !item.isAvailable }),
-      });
-      showToast({
-        title: `${item.name} marked ${!item.isAvailable ? "available" : "unavailable"}`,
-        variant: "success",
-      });
-      await loadItems();
-    } catch (err) {
-      showToast({
-        title: "Update failed",
-        description: err instanceof AdminApiError ? err.message : "Unable to update item.",
-        variant: "error",
-      });
+      const res = await deleteMenuItemAction(item.id);
+      if (!res.ok) {
+        pushToast({ tone: "error", title: "Delete failed", description: res.error.message });
+        return;
+      }
+      onDeleteItem(item.id);
+      pushToast({ tone: "success", title: `Deleted "${item.name}"` });
+    } finally {
+      setBusyId(null);
     }
-  }
+  };
 
-  function openCreateCategory() {
-    setEditingCat(null);
-    setCatFormError(null);
+  const openCreateCategory = () => {
+    setEditingCatId(null);
     setCatForm({
       name: "",
       description: "",
+      imageUrl: "",
+      imageAlt: "",
+      slotKey: "",
       displayOrder: String(categories.length + 1),
-      isFeatured: false,
       isActive: true,
+      isFeatured: false,
     });
     setCatModalOpen(true);
-  }
+  };
 
-  function openEditCategory(cat: MenuCategoryDTO) {
-    setEditingCat(cat);
-    setCatFormError(null);
+  const openEditCategory = (cat: AdminMenuCategoryRow) => {
+    setEditingCatId(cat.id);
     setCatForm({
       name: cat.name,
       description: cat.description ?? "",
+      imageUrl: cat.imageUrl ?? "",
+      imageAlt: cat.imageAlt ?? "",
+      slotKey: cat.slotKey ?? "",
       displayOrder: String(cat.displayOrder),
-      isFeatured: cat.isFeatured,
       isActive: cat.isActive,
+      isFeatured: cat.isFeatured,
     });
     setCatModalOpen(true);
-  }
+  };
 
-  async function handleSaveCategory(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setCatFormError(null);
-    const body = {
-      name: catForm.name.trim(),
-      description: catForm.description.trim() || null,
-      displayOrder: Number(catForm.displayOrder) || 0,
-      isFeatured: catForm.isFeatured,
-      isActive: catForm.isActive,
-    };
-
-    setCatSaving(true);
+  const handleSaveCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
     try {
-      if (editingCat) {
-        await adminFetch(`/api/categories/${editingCat.id}`, {
-          method: "PATCH",
-          body: JSON.stringify(body),
+      const payload = {
+        name: catForm.name,
+        description: catForm.description || null,
+        imageUrl: catForm.imageUrl.trim() || null,
+        imageAlt: catForm.imageAlt.trim() || null,
+        slotKey: catForm.slotKey.trim() || null,
+        displayOrder: Number.parseInt(catForm.displayOrder || "0", 10) || 0,
+        isActive: catForm.isActive,
+        isFeatured: catForm.isFeatured,
+      };
+
+      const res = editingCatId
+        ? await updateMenuCategoryAction(editingCatId, payload)
+        : await createMenuCategoryAction(payload);
+
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not save category",
+          description: res.error.message,
         });
-        showToast({ title: "Category updated", variant: "success" });
-      } else {
-        await adminFetch("/api/categories", {
-          method: "POST",
-          body: JSON.stringify(body),
-        });
-        showToast({ title: "Category created", variant: "success" });
+        return;
       }
-      setCatModalOpen(false);
-      await loadAll();
-    } catch (err) {
-      setCatFormError(
-        err instanceof AdminApiError ? err.message : "Failed to save category."
-      );
-    } finally {
-      setCatSaving(false);
-    }
-  }
 
-  async function handleDeleteCategory(cat: MenuCategoryDTO) {
-    if (!window.confirm(`Delete category "${cat.name}"? Categories with items cannot be deleted.`)) {
-      return;
-    }
-    try {
-      await adminFetch(`/api/categories/${cat.id}`, { method: "DELETE" });
-      showToast({ title: `Deleted category ${cat.name}`, variant: "success" });
-      await loadAll();
-    } catch (err) {
-      showToast({
-        title: "Cannot delete category",
-        description: err instanceof AdminApiError ? err.message : "Delete failed.",
-        variant: "error",
+      onUpsertCategory(res.data);
+      setCatModalOpen(false);
+      pushToast({
+        tone: "success",
+        title: editingCatId ? "Category updated" : "Category created",
       });
+    } finally {
+      setSaving(false);
     }
-  }
+  };
+
+  const handleDeleteCategory = async (cat: AdminMenuCategoryRow) => {
+    if (!isAdmin) return;
+    setBusyId(cat.id);
+    try {
+      const res = await deleteMenuCategoryAction(cat.id);
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Cannot delete category",
+          description: res.error.message,
+        });
+        return;
+      }
+      onDeleteCategory(cat.id);
+      pushToast({ tone: "success", title: `Deleted category "${cat.name}"` });
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-2xl font-bold text-[#4A3728]">
-            Menu &amp; Categories
-          </h2>
-          <p className="text-sm text-[#5C534B]">
-            Manage dishes, optional INR prices, availability, and the 7 restaurant categories.
-          </p>
-        </div>
+      <Card tone="warm">
+        <CardHeader className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="text-2xl text-[#4A3728]">
+                Restaurant Menu &amp; Categories
+              </CardTitle>
+              <CardDescription>
+                Manage dishes, dietary labels, recommendations, availability, and
+                optional prices (leave price blank to display “Price available on
+                request”).
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {subTab === "items" ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />}
+                  onClick={openCreateItem}
+                  disabled={categories.length === 0}
+                >
+                  Add Menu Dish
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />}
+                  onClick={openCreateCategory}
+                >
+                  Add Category
+                </Button>
+              )}
+            </div>
+          </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md border border-[#D5C8B6] bg-[#FAF6F0] p-1">
-            <button
-              type="button"
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant={subTab === "items" ? "secondary" : "outline"}
+              size="sm"
               onClick={() => setSubTab("items")}
-              className={`min-h-[40px] rounded px-3.5 text-sm font-medium transition-colors cursor-pointer ${
-                subTab === "items"
-                  ? "bg-[#4A3728] text-[#FAF6F0]"
-                  : "text-[#4A3728] hover:bg-[#E6DDD0]"
-              }`}
             >
-              Dishes ({meta.total})
-            </button>
-            <button
-              type="button"
+              Menu Dishes ({menuItems.length})
+            </Button>
+            <Button
+              variant={subTab === "categories" ? "secondary" : "outline"}
+              size="sm"
               onClick={() => setSubTab("categories")}
-              className={`min-h-[40px] rounded px-3.5 text-sm font-medium transition-colors cursor-pointer ${
-                subTab === "categories"
-                  ? "bg-[#4A3728] text-[#FAF6F0]"
-                  : "text-[#4A3728] hover:bg-[#E6DDD0]"
-              }`}
             >
               Categories ({categories.length})
-            </button>
+            </Button>
           </div>
 
           {subTab === "items" ? (
-            <Button variant="primary" onClick={openCreateItem} disabled={categories.length === 0}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Add Dish
-            </Button>
-          ) : (
-            <Button variant="primary" onClick={openCreateCategory}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Add Category
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {error && (
-        <ErrorState
-          description={error}
-          action={
-            <Button variant="outline" onClick={() => void loadAll()}>
-              Retry
-            </Button>
-          }
-        />
-      )}
-
-      {subTab === "items" && (
-        <>
-          <Card>
-            <CardContent className="pt-5">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setPage(1);
-                  setAppliedSearch(searchInput.trim());
-                }}
-                className="grid gap-3 md:grid-cols-4"
-              >
+            <div className="grid gap-3 md:grid-cols-[1fr_200px_180px]">
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#4A3728]/55"
+                  aria-hidden="true"
+                />
                 <Input
-                  label="Search dishes"
-                  placeholder="Biryani, tandoor, paneer..."
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
+                  aria-label="Search menu dishes"
+                  placeholder="Search dish name, tag, or category..."
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="pl-9"
                 />
-                <Select
-                  label="Category"
-                  value={filterCategory}
-                  onChange={(e) => {
-                    setFilterCategory(e.target.value);
-                    setPage(1);
-                  }}
-                  options={[
-                    { value: "", label: "All categories" },
-                    ...categories.map((c) => ({ value: c.slug, label: c.name })),
-                  ]}
-                />
-                <Select
-                  label="Dietary"
-                  value={filterDietary}
-                  onChange={(e) => {
-                    setFilterDietary(e.target.value);
-                    setPage(1);
-                  }}
-                  options={[
-                    { value: "", label: "All dietary types" },
-                    ...DIETARY_OPTIONS,
-                  ]}
-                />
-                <div className="flex items-end gap-2">
-                  <Button type="submit" variant="secondary" className="w-full">
-                    <Search className="h-4 w-4" aria-hidden="true" />
-                    Filter
-                  </Button>
-                </div>
-              </form>
-            </CardContent>
-          </Card>
-
-          {loading ? (
-            <div className="grid gap-4 md:grid-cols-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-40 w-full rounded-lg" />
-              ))}
+              </div>
+              <Select
+                aria-label="Filter by category"
+                value={categoryFilter}
+                options={[
+                  { value: "ALL", label: "All Categories" },
+                  ...categories.map((c) => ({ value: c.id, label: c.name })),
+                ]}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+              />
+              <Select
+                aria-label="Filter by dietary type"
+                value={dietaryFilter}
+                options={DIETARY_FILTER_OPTIONS}
+                onChange={(e) => setDietaryFilter(e.target.value)}
+              />
             </div>
-          ) : items.length === 0 ? (
-            <EmptyState
-              title="No menu items matched"
-              description="Try clearing your search filters or add a new dish."
-              action={
-                <Button variant="primary" onClick={openCreateItem}>
-                  <Plus className="h-4 w-4" aria-hidden="true" />
-                  Add Dish
-                </Button>
-              }
-            />
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {items.map((item) => (
-                <Card key={item.id} elevated>
-                  <CardContent className="flex flex-col gap-4 pt-5 sm:flex-row">
-                    <div className="w-full shrink-0 overflow-hidden rounded-md border border-[#D5C8B6] sm:w-28">
+          ) : null}
+        </CardHeader>
+
+        <CardContent className="space-y-3">
+          {subTab === "items" ? (
+            filteredItems.length === 0 ? (
+              <EmptyState
+                title="No matching menu dishes"
+                description="Add a dish or adjust your category and dietary filters."
+                actionLabel="Add Menu Dish"
+                onAction={openCreateItem}
+              />
+            ) : (
+              filteredItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-col gap-4 rounded-xl border border-[#4A3728]/15 bg-[#F5EFE6]/70 p-4 sm:flex-row sm:items-start sm:justify-between"
+                >
+                  <div className="flex min-w-0 flex-1 gap-3.5">
+                    <div className="hidden w-20 shrink-0 sm:block">
                       <SlotImage
-                        slotKey="food_categories"
+                        slotKey={item.slotKey || "signature_biryani"}
                         src={item.imageUrl}
-                        alt={item.name}
+                        alt={item.imageAlt || item.name}
                         aspectRatio="4:3"
+                        roundedClassName="rounded-lg"
                       />
                     </div>
-                    <div className="min-w-0 flex-1 space-y-2">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <h3 className="font-serif text-lg font-bold text-[#4A3728]">
-                            {item.name}
-                          </h3>
-                          <p className="text-xs text-[#5C534B]">
-                            {item.category?.name ?? "Uncategorized"} · Order {item.displayOrder}
-                          </p>
-                        </div>
-                        <span className="text-sm font-semibold text-[#4A3728]">
-                          {item.price !== null
-                            ? formatInrPrice(item.price)
-                            : item.priceNote || "Price not set"}
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-serif text-lg font-semibold text-[#4A3728]">
+                          {item.name}
                         </span>
+                        <Badge variant={dietaryBadgeVariant(item.dietaryType)}>
+                          {item.dietaryType}
+                        </Badge>
+                        <Badge variant="oat">{item.categoryName}</Badge>
+                        {item.isFeatured ? <Badge variant="rust">Featured</Badge> : null}
+                        {item.isRecommended ? (
+                          <Badge variant="mocha">Recommended</Badge>
+                        ) : null}
+                        {!item.isAvailable ? (
+                          <Badge variant="outline">Unavailable</Badge>
+                        ) : null}
                       </div>
-
-                      <p className="line-clamp-2 text-sm text-[#2A2A2A]">
-                        {item.description}
+                      {item.description ? (
+                        <p className="line-clamp-2 text-sm text-[#2A2A2A]/80">
+                          {item.description}
+                        </p>
+                      ) : null}
+                      <p className="text-xs text-[#2A2A2A]/75">
+                        <strong>Price:</strong>{" "}
+                        {item.priceInPaise !== null
+                          ? `₹${(item.priceInPaise / 100).toFixed(
+                              item.priceInPaise % 100 === 0 ? 0 : 2
+                            )}`
+                          : item.priceDisplayLabel || "Price available on request"}
+                        {item.specialTags.length > 0
+                          ? ` • Tags: ${item.specialTags.join(", ")}`
+                          : ""}
                       </p>
-
-                      <div className="flex flex-wrap gap-1.5">
-                        <Badge
-                          variant={
-                            item.dietaryType === "VEG"
-                              ? "veg"
-                              : item.dietaryType === "NON_VEG"
-                                ? "nonVeg"
-                                : item.dietaryType === "VEGAN"
-                                  ? "vegan"
-                                  : "egg"
-                          }
-                        >
-                          {formatEnumLabel(item.dietaryType)}
-                        </Badge>
-                        <Badge variant={item.isAvailable ? "sage" : "cancelled"}>
-                          {item.isAvailable ? "Available" : "Unavailable"}
-                        </Badge>
-                        {item.isFeatured && (
-                          <Badge variant="mocha">
-                            <Star className="h-3 w-3" aria-hidden="true" />
-                            Featured
-                          </Badge>
-                        )}
-                        {item.isSpecialRecommendation && (
-                          <Badge variant="rust">
-                            <Sparkles className="h-3 w-3" aria-hidden="true" />
-                            Special
-                          </Badge>
-                        )}
-                      </div>
-
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => openEditItem(item)}
-                        >
-                          <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                          Edit
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void handleToggleAvailability(item)}
-                        >
-                          {item.isAvailable ? "Mark Unavailable" : "Mark Available"}
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void handleDeleteItem(item)}
-                          className="text-[#8B3D33] hover:bg-[#F8EAE8]"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          Delete
-                        </Button>
-                      </div>
                     </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
-          )}
-
-          <Pagination
-            currentPage={meta.page}
-            totalPages={meta.totalPages}
-            onPageChange={setPage}
-          />
-        </>
-      )}
-
-      {subTab === "categories" && (
-        <div className="grid gap-4 md:grid-cols-2">
-          {categories.map((cat) => (
-            <Card key={cat.id} elevated>
-              <CardContent className="space-y-3 pt-5">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 className="font-serif text-xl font-bold text-[#4A3728]">
-                      {cat.name}
-                    </h3>
-                    <p className="text-xs text-[#5C534B]">
-                      Slug: <code>{cat.slug}</code> · Order {cat.displayOrder} ·{" "}
-                      {cat.itemCount ?? cat._count?.items ?? 0} dishes
-                    </p>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    <Badge variant={cat.isActive ? "sage" : "cancelled"}>
-                      {cat.isActive ? "Active" : "Hidden"}
-                    </Badge>
-                    {cat.isFeatured && <Badge variant="mocha">Featured</Badge>}
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <Button
+                      variant={item.isAvailable ? "sage" : "outline"}
+                      size="sm"
+                      disabled={busyId === item.id}
+                      onClick={() => handleToggleItemFlag(item, "isAvailable")}
+                    >
+                      {item.isAvailable ? "Available" : "Hidden"}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      leftIcon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}
+                      onClick={() => openEditItem(item)}
+                    >
+                      Edit
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={busyId === item.id}
+                      leftIcon={
+                        <Trash2 className="h-3.5 w-3.5 text-[#A44A3F]" aria-hidden="true" />
+                      }
+                      onClick={() => handleDeleteItem(item)}
+                      aria-label={`Delete ${item.name}`}
+                    >
+                      Delete
+                    </Button>
                   </div>
                 </div>
-                {cat.description && (
-                  <p className="text-sm text-[#2A2A2A]">{cat.description}</p>
-                )}
-                <div className="flex flex-wrap gap-2">
+              ))
+            )
+          ) : categories.length === 0 ? (
+            <EmptyState
+              title="No menu categories yet"
+              description="Create your first cuisine category to organize dishes."
+              actionLabel="Add Category"
+              onAction={openCreateCategory}
+            />
+          ) : (
+            categories.map((cat) => (
+              <div
+                key={cat.id}
+                className="flex flex-col gap-3 rounded-xl border border-[#4A3728]/15 bg-[#F5EFE6]/70 p-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-serif text-xl font-semibold text-[#4A3728]">
+                      {cat.name}
+                    </span>
+                    <Badge variant="oat">{cat.itemCount} dishes</Badge>
+                    {cat.isFeatured ? <Badge variant="rust">Featured</Badge> : null}
+                    <Badge variant={cat.isActive ? "sage" : "outline"}>
+                      {cat.isActive ? "Active" : "Inactive"}
+                    </Badge>
+                  </div>
+                  {cat.description ? (
+                    <p className="text-sm text-[#2A2A2A]/80">{cat.description}</p>
+                  ) : null}
+                </div>
+
+                <div className="flex shrink-0 flex-wrap gap-2">
                   <Button
                     variant="outline"
                     size="sm"
+                    leftIcon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}
                     onClick={() => openEditCategory(cat)}
                   >
-                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                     Edit
                   </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => void handleDeleteCategory(cat)}
-                    className="text-[#8B3D33] hover:bg-[#F8EAE8]"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    Delete
-                  </Button>
+                  {isAdmin ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      loading={busyId === cat.id}
+                      leftIcon={
+                        <Trash2 className="h-3.5 w-3.5 text-[#A44A3F]" aria-hidden="true" />
+                      }
+                      onClick={() => handleDeleteCategory(cat)}
+                      aria-label={`Delete category ${cat.name}`}
+                    >
+                      Delete
+                    </Button>
+                  ) : null}
                 </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
+              </div>
+            ))
+          )}
+        </CardContent>
+      </Card>
 
-      {/* Menu Item Create/Edit Modal */}
+      {/* Item Modal */}
       <Modal
         open={itemModalOpen}
         onClose={() => setItemModalOpen(false)}
-        title={editingItem ? `Edit Dish: ${editingItem.name}` : "Add Menu Dish"}
-        maxWidthClass="max-w-2xl"
+        title={editingItemId ? "Edit Menu Dish" : "Add Menu Dish"}
+        size="lg"
       >
         <form onSubmit={handleSaveItem} className="space-y-4">
-          {itemFormError && (
-            <p role="alert" className="rounded-md border border-[#A44A3F] bg-[#F8EAE8] p-3 text-sm text-[#8B3D33]">
-              {itemFormError}
-            </p>
-          )}
-
           <div className="grid gap-4 sm:grid-cols-2">
-            <Input
-              label="Dish Name"
-              required
-              value={itemForm.name}
-              onChange={(e) => setItemForm((f) => ({ ...f, name: e.target.value }))}
-            />
             <Select
               label="Category"
               required
               value={itemForm.categoryId}
-              onChange={(e) =>
-                setItemForm((f) => ({ ...f, categoryId: e.target.value }))
-              }
               options={categories.map((c) => ({ value: c.id, label: c.name }))}
+              onChange={(e) =>
+                setItemForm((prev) => ({ ...prev, categoryId: e.target.value }))
+              }
+            />
+            <Input
+              label="Dish Name"
+              required
+              value={itemForm.name}
+              onChange={(e) => setItemForm((prev) => ({ ...prev, name: e.target.value }))}
             />
           </div>
 
           <Textarea
             label="Description"
-            required
             rows={3}
             value={itemForm.description}
             onChange={(e) =>
-              setItemForm((f) => ({ ...f, description: e.target.value }))
+              setItemForm((prev) => ({ ...prev, description: e.target.value }))
             }
-            helperText="At least 5 characters."
           />
 
           <div className="grid gap-4 sm:grid-cols-3">
             <Input
+              label="Price (INR ₹)"
               type="number"
-              min="0"
               step="0.01"
-              label="Price (INR, optional)"
-              placeholder="Leave blank if unconfigured"
-              value={itemForm.price}
-              onChange={(e) => setItemForm((f) => ({ ...f, price: e.target.value }))}
+              min="0"
+              placeholder="Leave blank if unset"
+              value={itemForm.priceRupees}
+              onChange={(e) =>
+                setItemForm((prev) => ({ ...prev, priceRupees: e.target.value }))
+              }
+              hint="Optional — never fabricate prices"
             />
             <Input
-              label="Price Note (optional)"
-              placeholder="e.g. Price available on request"
-              value={itemForm.priceNote}
+              label="Custom Price Label"
+              placeholder="e.g. Seasonal / On Request"
+              value={itemForm.priceDisplayLabel}
               onChange={(e) =>
-                setItemForm((f) => ({ ...f, priceNote: e.target.value }))
+                setItemForm((prev) => ({
+                  ...prev,
+                  priceDisplayLabel: e.target.value,
+                }))
               }
             />
             <Select
               label="Dietary Type"
               value={itemForm.dietaryType}
+              options={DIETARY_OPTIONS}
               onChange={(e) =>
-                setItemForm((f) => ({
-                  ...f,
+                setItemForm((prev) => ({
+                  ...prev,
                   dietaryType: e.target.value as DietaryType,
                 }))
               }
-              options={DIETARY_OPTIONS}
             />
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
             <Input
-              label="Spice Level (optional)"
-              placeholder="Mild / Medium / Spicy"
-              value={itemForm.spiceLevel}
+              label="Special Tags (comma-separated)"
+              placeholder="Chef Signature, Dum Cooked"
+              value={itemForm.specialTagsText}
               onChange={(e) =>
-                setItemForm((f) => ({ ...f, spiceLevel: e.target.value }))
+                setItemForm((prev) => ({ ...prev, specialTagsText: e.target.value }))
               }
             />
             <Input
-              label="Tags (comma-separated)"
-              placeholder="Signature, Dum Cooked"
-              value={itemForm.tagsText}
-              onChange={(e) =>
-                setItemForm((f) => ({ ...f, tagsText: e.target.value }))
-              }
-            />
-            <Input
+              label="Spice Level (0–5)"
               type="number"
               min="0"
+              max="5"
+              value={itemForm.spiceLevel}
+              onChange={(e) =>
+                setItemForm((prev) => ({ ...prev, spiceLevel: e.target.value }))
+              }
+            />
+            <Input
               label="Display Order"
+              type="number"
+              min="0"
               value={itemForm.displayOrder}
               onChange={(e) =>
-                setItemForm((f) => ({ ...f, displayOrder: e.target.value }))
+                setItemForm((prev) => ({ ...prev, displayOrder: e.target.value }))
               }
             />
           </div>
 
-          <ImageUploadField
-            label="Dish Photo"
-            slotKey="food_categories"
-            value={itemForm.imageUrl}
-            onChange={(url) => setItemForm((f) => ({ ...f, imageUrl: url }))}
-          />
-
-          <div className="flex flex-wrap gap-4 pt-1">
-            <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#2A2A2A] cursor-pointer">
+          <div className="grid gap-3 rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4 sm:grid-cols-2">
+            <label className="flex items-center gap-2.5 text-sm text-[#4A3728]">
               <input
                 type="checkbox"
                 checked={itemForm.isAvailable}
                 onChange={(e) =>
-                  setItemForm((f) => ({ ...f, isAvailable: e.target.checked }))
+                  setItemForm((prev) => ({ ...prev, isAvailable: e.target.checked }))
                 }
                 className="h-4 w-4 accent-[#A44A3F]"
               />
-              Available on public menu
+              <span>Available on Menu</span>
             </label>
-            <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#2A2A2A] cursor-pointer">
+            <label className="flex items-center gap-2.5 text-sm text-[#4A3728]">
               <input
                 type="checkbox"
                 checked={itemForm.isFeatured}
                 onChange={(e) =>
-                  setItemForm((f) => ({ ...f, isFeatured: e.target.checked }))
+                  setItemForm((prev) => ({ ...prev, isFeatured: e.target.checked }))
                 }
                 className="h-4 w-4 accent-[#A44A3F]"
               />
-              Featured dish
+              <span>Featured Dish</span>
             </label>
-            <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#2A2A2A] cursor-pointer">
+            <label className="flex items-center gap-2.5 text-sm text-[#4A3728]">
               <input
                 type="checkbox"
-                checked={itemForm.isSpecialRecommendation}
+                checked={itemForm.isRecommended}
                 onChange={(e) =>
-                  setItemForm((f) => ({
-                    ...f,
-                    isSpecialRecommendation: e.target.checked,
+                  setItemForm((prev) => ({
+                    ...prev,
+                    isRecommended: e.target.checked,
                   }))
                 }
                 className="h-4 w-4 accent-[#A44A3F]"
               />
-              Special recommendation
+              <span>Chef Recommended</span>
+            </label>
+            <label className="flex items-center gap-2.5 text-sm text-[#4A3728]">
+              <input
+                type="checkbox"
+                checked={itemForm.isOrderable}
+                onChange={(e) =>
+                  setItemForm((prev) => ({ ...prev, isOrderable: e.target.checked }))
+                }
+                className="h-4 w-4 accent-[#A44A3F]"
+              />
+              <span>Future Online Orderable Flag</span>
             </label>
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-[#E6DDD0] pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setItemModalOpen(false)}
-            >
+          <ImageUploadField
+            label="Dish Photo"
+            value={itemForm.imageUrl}
+            alt={itemForm.imageAlt || itemForm.name || "Menu dish"}
+            slotKey={itemForm.slotKey || "signature_biryani"}
+            onChange={(nextUrl) =>
+              setItemForm((prev) => ({ ...prev, imageUrl: nextUrl }))
+            }
+          />
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="Image Alt Text"
+              value={itemForm.imageAlt}
+              onChange={(e) =>
+                setItemForm((prev) => ({ ...prev, imageAlt: e.target.value }))
+              }
+            />
+            <Input
+              label="Fallback Slot Key (Optional)"
+              placeholder="signature_biryani"
+              value={itemForm.slotKey}
+              onChange={(e) =>
+                setItemForm((prev) => ({ ...prev, slotKey: e.target.value }))
+              }
+            />
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setItemModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" isLoading={itemSaving}>
-              {editingItem ? "Save Changes" : "Create Dish"}
+            <Button type="submit" variant="primary" loading={saving}>
+              {editingItemId ? "Save Changes" : "Create Dish"}
             </Button>
           </div>
         </form>
       </Modal>
 
-      {/* Category Create/Edit Modal */}
+      {/* Category Modal */}
       <Modal
         open={catModalOpen}
         onClose={() => setCatModalOpen(false)}
-        title={editingCat ? `Edit Category: ${editingCat.name}` : "Add Menu Category"}
+        title={editingCatId ? "Edit Menu Category" : "Add Menu Category"}
+        size="lg"
       >
         <form onSubmit={handleSaveCategory} className="space-y-4">
-          {catFormError && (
-            <p role="alert" className="rounded-md border border-[#A44A3F] bg-[#F8EAE8] p-3 text-sm text-[#8B3D33]">
-              {catFormError}
-            </p>
-          )}
-          <Input
-            label="Category Name"
-            required
-            value={catForm.name}
-            onChange={(e) => setCatForm((f) => ({ ...f, name: e.target.value }))}
-          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="Category Name"
+              required
+              value={catForm.name}
+              onChange={(e) => setCatForm((prev) => ({ ...prev, name: e.target.value }))}
+            />
+            <Input
+              label="Display Order"
+              type="number"
+              min="0"
+              value={catForm.displayOrder}
+              onChange={(e) =>
+                setCatForm((prev) => ({ ...prev, displayOrder: e.target.value }))
+              }
+            />
+          </div>
+
           <Textarea
-            label="Description (optional)"
+            label="Description"
             rows={3}
             value={catForm.description}
             onChange={(e) =>
-              setCatForm((f) => ({ ...f, description: e.target.value }))
+              setCatForm((prev) => ({ ...prev, description: e.target.value }))
             }
           />
-          <Input
-            type="number"
-            min="0"
-            label="Display Order"
-            value={catForm.displayOrder}
-            onChange={(e) =>
-              setCatForm((f) => ({ ...f, displayOrder: e.target.value }))
-            }
-          />
-          <div className="flex flex-wrap gap-4">
-            <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#2A2A2A] cursor-pointer">
+
+          <div className="flex flex-wrap gap-6 rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4">
+            <label className="flex items-center gap-2.5 text-sm text-[#4A3728]">
               <input
                 type="checkbox"
                 checked={catForm.isActive}
                 onChange={(e) =>
-                  setCatForm((f) => ({ ...f, isActive: e.target.checked }))
+                  setCatForm((prev) => ({ ...prev, isActive: e.target.checked }))
                 }
                 className="h-4 w-4 accent-[#A44A3F]"
               />
-              Active on public menu
+              <span>Active Category</span>
             </label>
-            <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#2A2A2A] cursor-pointer">
+            <label className="flex items-center gap-2.5 text-sm text-[#4A3728]">
               <input
                 type="checkbox"
                 checked={catForm.isFeatured}
                 onChange={(e) =>
-                  setCatForm((f) => ({ ...f, isFeatured: e.target.checked }))
+                  setCatForm((prev) => ({ ...prev, isFeatured: e.target.checked }))
                 }
                 className="h-4 w-4 accent-[#A44A3F]"
               />
-              Featured category
+              <span>Featured on Homepage</span>
             </label>
           </div>
-          <div className="flex justify-end gap-2 border-t border-[#E6DDD0] pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setCatModalOpen(false)}
-            >
+
+          <ImageUploadField
+            label="Category Photo"
+            value={catForm.imageUrl}
+            alt={catForm.imageAlt || catForm.name || "Menu category"}
+            slotKey={catForm.slotKey || "category_indian"}
+            onChange={(nextUrl) =>
+              setCatForm((prev) => ({ ...prev, imageUrl: nextUrl }))
+            }
+          />
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="Image Alt Text"
+              value={catForm.imageAlt}
+              onChange={(e) =>
+                setCatForm((prev) => ({ ...prev, imageAlt: e.target.value }))
+              }
+            />
+            <Input
+              label="Fallback Slot Key"
+              placeholder="category_indian"
+              value={catForm.slotKey}
+              onChange={(e) =>
+                setCatForm((prev) => ({ ...prev, slotKey: e.target.value }))
+              }
+            />
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setCatModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" isLoading={catSaving}>
-              {editingCat ? "Save Category" : "Create Category"}
+            <Button type="submit" variant="primary" loading={saving}>
+              {editingCatId ? "Save Category" : "Create Category"}
             </Button>
           </div>
         </form>

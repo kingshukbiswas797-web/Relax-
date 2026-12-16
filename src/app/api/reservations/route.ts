@@ -1,99 +1,49 @@
+import type { Prisma } from "@prisma/client";
 import { NextRequest } from "next/server";
-import { AppError, apiError, apiOk, handleApiError } from "@/lib/api-response";
-import { requireAdminSession } from "@/lib/auth";
+import {
+  created,
+  handleRouteError,
+  ok,
+  rateLimited,
+} from "@/lib/api-response";
+import { requireAuth } from "@/lib/auth";
 import {
   createTableReservationEnquiry,
-  formatUtcDateOnly,
+  formatDateOnlyUTC,
 } from "@/lib/booking-engine";
 import { prisma } from "@/lib/db";
-import { logger } from "@/lib/logger";
-import { checkFormRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
+import { getRateLimitConfig } from "@/lib/env";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import {
-  tableReservationCreateSchema,
-  tableReservationQuerySchema,
-} from "@/lib/validators/dining";
+  createTableReservationSchema,
+  reservationQuerySchema,
+} from "@/lib/validators";
 
-export async function POST(req: NextRequest) {
-  try {
-    const rateLimit = checkFormRateLimit(req, "reservations");
-    if (!rateLimit.allowed) {
-      return apiError(
-        "RATE_LIMIT_EXCEEDED",
-        "Too many reservation enquiries submitted. Please try again later.",
-        429,
-        undefined,
-        rateLimitHeaders(rateLimit)
-      );
-    }
-
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
-
-    const parsed = tableReservationCreateSchema.parse(rawBody);
-    const created = await createTableReservationEnquiry({
-      diningAreaId: parsed.diningAreaId,
-      guestName: parsed.guestName,
-      contactNumber: parsed.contactNumber,
-      guestEmail: parsed.guestEmail,
-      preferredDate: parsed.preferredDate,
-      preferredTime: parsed.preferredTime,
-      guestsCount: parsed.guestsCount,
-      additionalRequests: parsed.additionalRequests,
-    });
-
-    logger.info("Table reservation enquiry submitted", {
-      referenceCode: created.referenceCode,
-      diningAreaId: created.diningAreaId,
-      status: created.status,
-    });
-
-    return apiOk(created, undefined, 201, rateLimitHeaders(rateLimit));
-  } catch (err) {
-    return handleApiError(err);
-  }
-}
+export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-
-    const searchParams = req.nextUrl.searchParams;
-    const parsedQuery = tableReservationQuerySchema.parse({
-      page: searchParams.get("page") ?? undefined,
-      limit: searchParams.get("limit") ?? undefined,
-      status: searchParams.get("status") ?? undefined,
+    await requireAuth(req);
+    const sp = req.nextUrl.searchParams;
+    const query = reservationQuerySchema.parse({
+      page: sp.get("page") ?? undefined,
+      pageSize: sp.get("pageSize") ?? undefined,
+      status: sp.get("status") ?? undefined,
     });
 
-    const where = parsedQuery.status ? { status: parsedQuery.status } : {};
-    const skip = (parsedQuery.page - 1) * parsedQuery.limit;
+    const where: Prisma.TableReservationEnquiryWhereInput = {};
+    if (query.status) {
+      where.status = query.status;
+    }
 
-    const [total, rows] = await Promise.all([
-      prisma.tableReservationEnquiry.count({ where }),
+    const skip = (query.page - 1) * query.pageSize;
+    const [items, total] = await Promise.all([
       prisma.tableReservationEnquiry.findMany({
         where,
         orderBy: { createdAt: "desc" },
         skip,
-        take: parsedQuery.limit,
-        select: {
-          id: true,
-          referenceCode: true,
-          diningAreaId: true,
-          guestName: true,
-          contactNumber: true,
-          guestEmail: true,
-          preferredDate: true,
-          preferredTime: true,
-          guestsCount: true,
-          additionalRequests: true,
-          status: true,
-          internalNotes: true,
-          handledByAdminId: true,
-          createdAt: true,
-          updatedAt: true,
+        take: query.pageSize,
+        include: {
           diningArea: {
             select: {
               id: true,
@@ -102,32 +52,59 @@ export async function GET(req: NextRequest) {
               areaType: true,
             },
           },
-          handledByAdmin: {
+          handledBy: {
             select: {
               id: true,
               name: true,
               email: true,
-              role: true,
             },
           },
         },
       }),
+      prisma.tableReservationEnquiry.count({ where }),
     ]);
 
-    const items = rows.map((row) => ({
-      ...row,
-      preferredDate: formatUtcDateOnly(row.preferredDate),
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    }));
-
-    return apiOk(items, {
-      page: parsedQuery.page,
-      limit: parsedQuery.limit,
+    return ok(items, {
+      page: query.page,
+      pageSize: query.pageSize,
       total,
-      totalPages: Math.max(1, Math.ceil(total / parsedQuery.limit)),
+      totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
     });
-  } catch (err) {
-    return handleApiError(err);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/reservations");
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const clientIp = getClientIp(req);
+    const { formMax, windowMs } = getRateLimitConfig();
+    const rl = checkRateLimit("table_reservation", clientIp, formMax, windowMs);
+    if (!rl.allowed) {
+      return rateLimited(rl.retryAfterSeconds);
+    }
+
+    const body = await req.json();
+    const parsed = createTableReservationSchema.parse(body);
+
+    const reservation = await createTableReservationEnquiry(parsed, clientIp);
+
+    return created({
+      id: reservation.id,
+      enquiryReference: reservation.enquiryReference,
+      diningAreaId: reservation.diningAreaId,
+      guestName: reservation.guestName,
+      guestEmail: reservation.guestEmail,
+      guestPhone: reservation.guestPhone,
+      reservationDate: formatDateOnlyUTC(reservation.reservationDate),
+      preferredTimeSlot: reservation.preferredTimeSlot,
+      partySize: reservation.partySize,
+      occasion: reservation.occasion,
+      specialRequests: reservation.specialRequests,
+      status: reservation.status,
+      createdAt: reservation.createdAt,
+    });
+  } catch (error) {
+    return handleRouteError(error, "POST /api/reservations");
   }
 }

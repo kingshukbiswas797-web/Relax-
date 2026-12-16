@@ -1,10 +1,14 @@
 import * as React from "react";
-import { AlertCircle, Info, Inbox } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, Inbox } from "lucide-react";
+import { CardSkeleton } from "@/components/ui/Skeleton";
 
 export interface EmptyStateProps {
   title: string;
   description: string;
-  action?: React.ReactNode;
+  actionLabel?: string;
+  actionHref?: string;
+  onAction?: () => void;
   icon?: React.ReactNode;
   className?: string;
 }
@@ -12,22 +16,51 @@ export interface EmptyStateProps {
 export function EmptyState({
   title,
   description,
-  action,
+  actionLabel,
+  actionHref,
+  onAction,
   icon,
   className = "",
 }: EmptyStateProps) {
   return (
     <div
-      className={`flex flex-col items-center justify-center rounded-lg border border-dashed border-[#D5C8B6] bg-[#FAF6F0] px-6 py-12 text-center ${className}`.trim()}
+      className={[
+        "rounded-2xl border border-dashed border-[#4A3728]/25 bg-[#FAF6F0] px-6 py-10 text-center",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
     >
-      <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[#E6DDD0] text-[#4A3728]">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#EDE4D7] text-[#4A3728]">
         {icon ?? <Inbox className="h-5 w-5" aria-hidden="true" />}
       </div>
-      <h3 className="font-serif text-xl font-semibold text-[#4A3728]">{title}</h3>
-      <p className="mt-2 max-w-md text-sm leading-relaxed text-[#5C534B]">
+      <h3 className="mt-4 font-serif text-2xl font-semibold text-[#4A3728]">
+        {title}
+      </h3>
+      <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#2A2A2A]/80">
         {description}
       </p>
-      {action && <div className="mt-5">{action}</div>}
+      {actionLabel && actionHref ? (
+        <div className="mt-6">
+          <Link
+            href={actionHref}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[#A44A3F] px-5 py-2.5 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#8E3E34]"
+          >
+            {actionLabel}
+          </Link>
+        </div>
+      ) : null}
+      {actionLabel && !actionHref && onAction ? (
+        <div className="mt-6">
+          <button
+            type="button"
+            onClick={onAction}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-[#A44A3F] px-5 py-2.5 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#8E3E34]"
+          >
+            {actionLabel}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -35,96 +68,70 @@ export function EmptyState({
 export interface ErrorStateProps {
   title?: string;
   description: string;
-  action?: React.ReactNode;
+  onRetry?: () => void;
+  retryLabel?: string;
   className?: string;
 }
 
 export function ErrorState({
-  title = "Unable to load content",
+  title = "Unable to load this section",
   description,
-  action,
+  onRetry,
+  retryLabel = "Try again",
   className = "",
 }: ErrorStateProps) {
   return (
     <div
       role="alert"
-      className={`flex flex-col items-start gap-3 rounded-lg border border-[#A44A3F]/40 bg-[#F8EAE8] p-5 text-[#2A2A2A] ${className}`.trim()}
+      className={[
+        "rounded-2xl border border-[#A44A3F]/35 bg-[#FAF6F0] px-6 py-8 text-center",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
     >
-      <div className="flex items-center gap-2.5 text-[#8B3D33]">
-        <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
-        <h3 className="font-serif text-lg font-semibold text-[#8B3D33]">{title}</h3>
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#A44A3F]/12 text-[#A44A3F]">
+        <AlertCircle className="h-5 w-5" aria-hidden="true" />
       </div>
-      <p className="text-sm leading-relaxed text-[#4A3728]">{description}</p>
-      {action && <div className="pt-1">{action}</div>}
+      <h3 className="mt-4 font-serif text-2xl font-semibold text-[#4A3728]">
+        {title}
+      </h3>
+      <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-[#2A2A2A]/80">
+        {description}
+      </p>
+      {onRetry ? (
+        <div className="mt-5">
+          <button
+            type="button"
+            onClick={onRetry}
+            className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-[#4A3728]/30 bg-transparent px-5 py-2.5 text-sm font-medium text-[#4A3728] transition-colors hover:bg-[#4A3728]/8"
+          >
+            {retryLabel}
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-export interface UnconfiguredNoticeProps {
-  label: string;
-  detail?: string;
+export interface LoadingStateProps {
+  count?: number;
+  label?: string;
   className?: string;
 }
 
-export function UnconfiguredNotice({
-  label,
-  detail,
+export function LoadingState({
+  count = 3,
+  label = "Loading content...",
   className = "",
-}: UnconfiguredNoticeProps) {
+}: LoadingStateProps) {
   return (
-    <div
-      className={`flex items-start gap-2.5 rounded-md border border-[#D5C8B6] bg-[#EFE8DD]/70 px-4 py-3 text-sm text-[#4A3728] ${className}`.trim()}
-    >
-      <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#4B5941]" aria-hidden="true" />
-      <div>
-        <p className="font-medium">{label}</p>
-        {detail && <p className="mt-0.5 text-xs text-[#5C534B]">{detail}</p>}
-      </div>
-    </div>
-  );
-}
-
-export interface FormErrorSummaryProps {
-  errors: Array<{ field?: string; message: string }>;
-  title?: string;
-  summaryRef?: React.Ref<HTMLDivElement>;
-}
-
-export function FormErrorSummary({
-  errors,
-  title = "Please review the highlighted fields before submitting",
-  summaryRef,
-}: FormErrorSummaryProps) {
-  if (errors.length === 0) return null;
-
-  return (
-    <div
-      ref={summaryRef}
-      tabIndex={-1}
-      role="alert"
-      aria-live="assertive"
-      className="rounded-lg border border-[#A44A3F] bg-[#F8EAE8] p-4 text-sm text-[#2A2A2A] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#A44A3F]"
-    >
-      <div className="flex items-center gap-2 font-semibold text-[#8B3D33]">
-        <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span>{title}</span>
-      </div>
-      <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-[#4A3728]">
-        {errors.map((err, idx) => (
-          <li key={`${err.field ?? "err"}-${idx}`}>
-            {err.field ? (
-              <a
-                href={`#${err.field}`}
-                className="underline underline-offset-2 hover:text-[#8B3D33]"
-              >
-                {err.message}
-              </a>
-            ) : (
-              err.message
-            )}
-          </li>
+    <div aria-busy="true" aria-label={label} className={className}>
+      <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+        {Array.from({ length: count }, (_, idx) => (
+          <CardSkeleton key={idx} />
         ))}
-      </ul>
+      </div>
     </div>
   );
 }

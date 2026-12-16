@@ -1,109 +1,126 @@
-import type { Prisma } from "@prisma/client";
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { getOptionalAdminSession, requireAdminSession } from "@/lib/auth";
+import { NextRequest } from "next/server";
+import { AppError, handleRouteError, notFound, ok } from "@/lib/api-response";
+import { getOptionalRequestAdmin, requireAuth } from "@/lib/auth";
+import { checkRoomAvailabilityRange, validateStayDateRange } from "@/lib/booking-engine";
 import { prisma } from "@/lib/db";
-import { roomUpdateSchema } from "@/lib/validators";
+import { optionalBooleanQuerySchema, updateRoomSchema } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
-function serializeRoom<T extends { pricePerNight: Prisma.Decimal | null }>(room: T) {
-  return {
-    ...room,
-    pricePerNight: room.pricePerNight !== null ? Number(room.pricePerNight) : null,
-  };
-}
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
 
-export async function GET(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function GET(req: NextRequest, context: RouteContext) {
   try {
-    const { id } = await params;
-    const room = await prisma.room.findUnique({
-      where: { id },
-    });
+    const { id } = await context.params;
+    const sp = req.nextUrl.searchParams;
+    const includeInactive = optionalBooleanQuerySchema.parse(
+      sp.get("includeInactive") ?? undefined
+    );
 
-    if (!room) {
-      throw new AppError("NOT_FOUND", "Room not found", 404);
+    const admin = await getOptionalRequestAdmin(req);
+    if (includeInactive && !admin) {
+      throw new AppError(
+        401,
+        "UNAUTHORIZED",
+        "Authentication required to access inactive rooms"
+      );
     }
 
-    if (!room.isAvailable) {
-      const session = await getOptionalAdminSession(req);
-      if (!session) {
-        throw new AppError("NOT_FOUND", "Room not found", 404);
-      }
+    const checkIn = sp.get("checkIn")?.trim() || undefined;
+    const checkOut = sp.get("checkOut")?.trim() || undefined;
+
+    if ((checkIn && !checkOut) || (!checkIn && checkOut)) {
+      throw new AppError(
+        400,
+        "INVALID_DATE",
+        "Both checkIn and checkOut query parameters are required when checking room availability."
+      );
     }
 
-    return apiOk(serializeRoom(room));
-  } catch (err) {
-    return handleApiError(err);
-  }
-}
-
-export async function PATCH(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    const { id } = await params;
-
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
+    if (checkIn && checkOut) {
+      validateStayDateRange(checkIn, checkOut);
     }
 
-    const parsed = roomUpdateSchema.parse(rawBody);
-
-    const updated = await prisma.room.update({
-      where: { id },
-      data: {
-        ...(parsed.name !== undefined ? { name: parsed.name } : {}),
-        ...(parsed.roomNumber !== undefined ? { roomNumber: parsed.roomNumber } : {}),
-        ...(parsed.slug !== undefined ? { slug: parsed.slug } : {}),
-        ...(parsed.description !== undefined ? { description: parsed.description } : {}),
-        ...(parsed.isAc !== undefined ? { isAc: parsed.isAc } : {}),
-        ...(parsed.bedConfiguration !== undefined
-          ? { bedConfiguration: parsed.bedConfiguration }
-          : {}),
-        ...(parsed.maxOccupancy !== undefined ? { maxOccupancy: parsed.maxOccupancy } : {}),
-        ...(parsed.totalUnits !== undefined ? { totalUnits: parsed.totalUnits } : {}),
-        ...(parsed.facilities !== undefined ? { facilities: parsed.facilities } : {}),
-        ...(parsed.photos !== undefined ? { photos: parsed.photos } : {}),
-        ...(parsed.imageSlotKey !== undefined ? { imageSlotKey: parsed.imageSlotKey } : {}),
-        ...(parsed.pricePerNight !== undefined ? { pricePerNight: parsed.pricePerNight } : {}),
-        ...(parsed.priceNote !== undefined ? { priceNote: parsed.priceNote } : {}),
-        ...(parsed.isAvailable !== undefined ? { isAvailable: parsed.isAvailable } : {}),
-        ...(parsed.availabilityNote !== undefined
-          ? { availabilityNote: parsed.availabilityNote }
-          : {}),
-        ...(parsed.isFeatured !== undefined ? { isFeatured: parsed.isFeatured } : {}),
-        ...(parsed.displayOrder !== undefined ? { displayOrder: parsed.displayOrder } : {}),
+    const room = await prisma.room.findFirst({
+      where: {
+        OR: [{ id }, { slug: id }],
       },
     });
 
-    return apiOk(serializeRoom(updated));
-  } catch (err) {
-    return handleApiError(err);
+    if (!room || (!room.isActive && !(includeInactive && admin))) {
+      return notFound("Room category was not found");
+    }
+
+    if (checkIn && checkOut) {
+      const range = await checkRoomAvailabilityRange(room.id, checkIn, checkOut);
+      return ok({
+        ...room,
+        availabilitySummary: {
+          checkIn: range.checkIn,
+          checkOut: range.checkOut,
+          nights: range.nights,
+          status: range.status,
+          minAvailableUnits: range.minAvailableUnits,
+          unavailableDates: range.unavailableDates,
+        },
+      });
+    }
+
+    return ok(room);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/rooms/[id]");
   }
 }
 
-export async function DELETE(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(req: Request, context: RouteContext) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    const { id } = await params;
+    await requireAuth(req);
+    const { id } = await context.params;
+    const body = await req.json();
+    const parsed = updateRoomSchema.parse(body);
 
-    await prisma.room.delete({
+    const existing = await prisma.room.findUnique({
       where: { id },
+      select: { id: true },
     });
 
-    return apiOk({ deleted: true, id });
-  } catch (err) {
-    return handleApiError(err);
+    if (!existing) {
+      return notFound("Room category was not found");
+    }
+
+    const updated = await prisma.room.update({
+      where: { id: existing.id },
+      data: parsed,
+    });
+
+    return ok(updated);
+  } catch (error) {
+    return handleRouteError(error, "PATCH /api/rooms/[id]");
+  }
+}
+
+export async function DELETE(req: Request, context: RouteContext) {
+  try {
+    await requireAuth(req, ["ADMIN"]);
+    const { id } = await context.params;
+
+    const existing = await prisma.room.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      return notFound("Room category was not found");
+    }
+
+    await prisma.room.delete({
+      where: { id: existing.id },
+    });
+
+    return ok({ id: existing.id, deleted: true });
+  } catch (error) {
+    return handleRouteError(error, "DELETE /api/rooms/[id]");
   }
 }

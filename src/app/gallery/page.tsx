@@ -1,112 +1,79 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import type { GalleryCategory, Prisma } from "@prisma/client";
-import { GalleryBrowser, type GalleryImageItem } from "@/components/gallery";
+import type { GalleryCategory } from "@prisma/client";
+import { ArrowRight } from "lucide-react";
+import { GALLERY_CATEGORIES_ORDERED } from "@/components/forms/form-utils";
+import { GalleryBrowser } from "@/components/gallery";
 import { PageHeader } from "@/components/layout";
-import { buttonVariants } from "@/components/ui";
-import { prisma } from "@/lib/db";
-import { GALLERY_CATEGORIES } from "@/lib/validators";
+import { getGalleryPageData } from "@/components/sections/public-data";
+import { ErrorState } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Photo Gallery",
+  title: "Gallery",
   description:
-    "Browse visuals of Relax in Tehatta across Food, Biryani, Restaurant Interiors, AC Dining, Cottage Seating, Garden, Lawn, Rooms, and Exterior.",
+    "Browse photography across 9 curated categories at Relax in Tehatta: Exterior, Interiors, AC Dining, Cottage Dining, Garden & Lawn, Signature Dishes, Guest Rooms, Bar & Social, and Events.",
+  alternates: {
+    canonical: "/gallery",
+  },
 };
 
-const PAGE_LIMIT = 12;
-
-function parseCategoryParam(raw?: string): GalleryCategory | null {
-  if (!raw) return null;
-  const upper = raw.trim().toUpperCase();
-  return (GALLERY_CATEGORIES as readonly string[]).includes(upper)
-    ? (upper as GalleryCategory)
-    : null;
-}
-
-async function loadInitialGallery(category: GalleryCategory | null) {
-  try {
-    const where: Prisma.GalleryImageWhereInput = {
-      isActive: true,
-      ...(category ? { category } : {}),
-    };
-
-    const [items, total] = await Promise.all([
-      prisma.galleryImage.findMany({
-        where,
-        orderBy: [{ displayOrder: "asc" }, { createdAt: "desc" }],
-        take: PAGE_LIMIT,
-        select: {
-          id: true,
-          title: true,
-          altText: true,
-          caption: true,
-          category: true,
-          imageUrl: true,
-          imageSlotKey: true,
-          aspectRatio: true,
-          width: true,
-          height: true,
-          isFeatured: true,
-        },
-      }),
-      prisma.galleryImage.count({ where }),
-    ]);
-
-    return {
-      items: items as GalleryImageItem[],
-      meta: {
-        page: 1,
-        limit: PAGE_LIMIT,
-        total,
-        totalPages: Math.ceil(total / PAGE_LIMIT),
-      },
-    };
-  } catch {
-    return {
-      items: [] as GalleryImageItem[],
-      meta: {
-        page: 1,
-        limit: PAGE_LIMIT,
-        total: 0,
-        totalPages: 0,
-      },
-    };
-  }
-}
+const VALID_CATEGORIES = new Set<GalleryCategory>(GALLERY_CATEGORIES_ORDERED);
 
 export default async function GalleryPage({
   searchParams,
 }: {
-  searchParams: Promise<{ category?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = await searchParams;
-  const initialCategory = parseCategoryParam(params?.category);
-  const { items, meta } = await loadInitialGallery(initialCategory);
+  const sp = await searchParams;
+  const rawCategory =
+    typeof sp.category === "string" ? sp.category.trim() : "";
+  const rawPage = typeof sp.page === "string" ? Number.parseInt(sp.page, 10) : 1;
+
+  const category = VALID_CATEGORIES.has(rawCategory as GalleryCategory)
+    ? (rawCategory as GalleryCategory)
+    : undefined;
+
+  const result = await getGalleryPageData({
+    category,
+    page: Number.isFinite(rawPage) && rawPage > 0 ? rawPage : 1,
+    pageSize: 18,
+  });
 
   return (
-    <div className="pb-16">
+    <div className="bg-[#F5EFE6]">
       <PageHeader
-        title="Photo Gallery"
-        description="Explore our dining halls, private cottages, manicured garden and lawn, signature dum biryani, and family AC rooms in Tehatta."
+        eyebrow="Property & Culinary Visuals"
+        title="Gallery"
+        description="Explore all nine spaces and chapters of Relax in Tehatta—presented with natural colour fidelity and keyboard-accessible lightbox viewing."
         action={
           <Link
-            href="/dining#reserve-table"
-            className={buttonVariants({ variant: "primary", size: "md" })}
+            href="/dining#reserve"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#A44A3F] px-5 py-2.5 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#8E3E34]"
           >
-            Reserve a Table
+            <span>Plan Your Visit</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         }
       />
 
-      <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
-        <GalleryBrowser
-          initialItems={items}
-          initialMeta={meta}
-          initialCategory={initialCategory ?? "ALL"}
-        />
-      </section>
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+        {!result.ok ? (
+          <ErrorState
+            title="Unable to load gallery"
+            description={
+              result.error ||
+              "Gallery images could not be retrieved right now."
+            }
+          />
+        ) : (
+          <GalleryBrowser
+            initialData={result.data}
+            initialCategory={category ?? "ALL"}
+          />
+        )}
+      </div>
     </div>
   );
 }

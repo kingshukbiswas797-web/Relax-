@@ -1,497 +1,701 @@
-import { randomBytes } from "node:crypto";
-import type { AvailabilityStatus } from "@prisma/client";
-import { AppError } from "./api-response";
-import { prisma } from "./db";
+import crypto from "node:crypto";
 import {
-  sanitizeMultilineText,
-  sanitizePhone,
+  Prisma,
+  type AvailabilityStatus,
+  type BookingEnquiry,
+  type TableReservationEnquiry,
+} from "@prisma/client";
+import { AppError } from "@/lib/api-response";
+import { prisma } from "@/lib/db";
+import {
+  normalizeEmail,
+  normalizePhoneForDedupe,
+  sanitizeNullableText,
   sanitizeText,
-} from "./sanitize";
+} from "@/lib/sanitize";
 
-const DATE_ONLY_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const MAX_STAY_NIGHTS = 30;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-export function getTodayIstDateString(now: Date = new Date()): string {
-  // en-CA formats reliably as YYYY-MM-DD in the specified timezone
-  return new Intl.DateTimeFormat("en-CA", {
+export type RoomRangeAvailabilityStatus =
+  | "AVAILABLE"
+  | "LIMITED"
+  | "UNAVAILABLE"
+  | "UNCONFIGURED";
+
+export type RoomDailyAvailabilityRow = {
+  date: string;
+  status: AvailabilityStatus;
+  availableUnits: number | null;
+  overridePriceInPaise: number | null;
+  notes: string | null;
+};
+
+export type RoomAvailabilitySummary = {
+  checkIn: string;
+  checkOut: string;
+  nights: number;
+  status: RoomRangeAvailabilityStatus;
+  minAvailableUnits: number | null;
+  unavailableDates: string[];
+};
+
+export type RoomAvailabilityRangeResult = RoomAvailabilitySummary & {
+  roomId: string;
+  dailyRows: RoomDailyAvailabilityRow[];
+};
+
+export function getTodayIST(now = new Date()): string {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
-  }).format(now);
+  });
+  return formatter.format(now);
 }
 
-export function parseStrictDateOnly(dateStr: string, fieldName = "date"): Date {
-  const trimmed = dateStr.trim();
-  if (!DATE_ONLY_REGEX.test(trimmed)) {
-    throw new AppError(
-      "INVALID_DATE",
-      `${fieldName} must be a valid YYYY-MM-DD date`,
-      400
-    );
-  }
-
-  const [yStr, mStr, dStr] = trimmed.split("-");
-  const year = Number(yStr);
-  const month = Number(mStr);
-  const day = Number(dStr);
-
-  const utcDate = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0));
-  if (
-    Number.isNaN(utcDate.getTime()) ||
-    utcDate.getUTCFullYear() !== year ||
-    utcDate.getUTCMonth() !== month - 1 ||
-    utcDate.getUTCDate() !== day
-  ) {
-    throw new AppError(
-      "INVALID_DATE",
-      `${fieldName} is not a real calendar date`,
-      400
-    );
-  }
-
-  return utcDate;
+export function isValidIsoDate(value: string): boolean {
+  const match = ISO_DATE_RE.exec(value.trim());
+  if (!match) return false;
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
 }
 
-export function formatUtcDateOnly(date: Date): string {
+export function parseDateOnlyUTC(isoDate: string): Date {
+  const trimmed = isoDate.trim();
+  if (!isValidIsoDate(trimmed)) {
+    throw new AppError(400, "INVALID_DATE", `Invalid calendar date: ${isoDate}`);
+  }
+  return new Date(`${trimmed}T00:00:00.000Z`);
+}
+
+export function formatDateOnlyUTC(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-export function generateReferenceCode(prefix: "RM" | "TB" | "CT"): string {
-  const todayCompact = getTodayIstDateString().replace(/-/g, "");
-  const suffix = randomBytes(3).toString("hex").toUpperCase();
-  return `RLX-${prefix}-${todayCompact}-${suffix}`;
+export function calculateNights(checkInIso: string, checkOutIso: string): number {
+  const start = parseDateOnlyUTC(checkInIso).getTime();
+  const end = parseDateOnlyUTC(checkOutIso).getTime();
+  return Math.round((end - start) / MS_PER_DAY);
 }
 
-export interface RoomAvailabilityCheckResult {
-  available: boolean;
-  reason?: string;
-  blockedDates: string[];
+export function enumerateDateRange(checkInIso: string, checkOutIso: string): string[] {
+  const startMs = parseDateOnlyUTC(checkInIso).getTime();
+  const endMs = parseDateOnlyUTC(checkOutIso).getTime();
+  const dates: string[] = [];
+  for (let ms = startMs; ms < endMs; ms += MS_PER_DAY) {
+    dates.push(new Date(ms).toISOString().slice(0, 10));
+  }
+  return dates;
 }
 
-export async function checkRoomDateAvailability(input: {
-  roomId: string;
-  checkInDateStr: string;
-  checkOutDateStr: string;
-}): Promise<RoomAvailabilityCheckResult> {
-  const checkIn = parseStrictDateOnly(input.checkInDateStr, "checkInDate");
-  const checkOut = parseStrictDateOnly(input.checkOutDateStr, "checkOutDate");
-
-  const todayIst = getTodayIstDateString();
-  if (input.checkInDateStr < todayIst) {
+export function validateStayDateRange(
+  checkInIso: string,
+  checkOutIso: string
+): { checkInDate: Date; checkOutDate: Date; checkIn: string; checkOut: string; nights: number } {
+  if (!isValidIsoDate(checkInIso) || !isValidIsoDate(checkOutIso)) {
     throw new AppError(
-      "INVALID_DATE_RANGE",
-      "Check-in date cannot be in the past",
-      400
+      400,
+      "INVALID_DATE",
+      "Check-in and check-out dates must be valid YYYY-MM-DD calendar dates."
     );
   }
 
-  if (checkOut <= checkIn) {
+  const checkIn = checkInIso.trim();
+  const checkOut = checkOutIso.trim();
+  const todayIST = getTodayIST();
+
+  if (checkIn < todayIST) {
     throw new AppError(
-      "INVALID_DATE_RANGE",
-      "Check-out date must be after check-in date",
-      400
+      400,
+      "INVALID_DATE",
+      "Check-in date cannot be in the past (IST)."
     );
   }
 
-  const nights = Math.round((checkOut.getTime() - checkIn.getTime()) / MS_PER_DAY);
+  const nights = calculateNights(checkIn, checkOut);
+  if (nights <= 0) {
+    throw new AppError(
+      400,
+      "INVALID_DATE",
+      "Check-out date must be after check-in date."
+    );
+  }
+
   if (nights > MAX_STAY_NIGHTS) {
     throw new AppError(
-      "INVALID_DATE_RANGE",
-      `Stay enquiries are limited to ${MAX_STAY_NIGHTS} nights per request`,
-      400
+      400,
+      "INVALID_DATE",
+      `Stay duration cannot exceed ${MAX_STAY_NIGHTS} nights per enquiry.`
     );
   }
 
+  return {
+    checkInDate: parseDateOnlyUTC(checkIn),
+    checkOutDate: parseDateOnlyUTC(checkOut),
+    checkIn,
+    checkOut,
+    nights,
+  };
+}
+
+export function validateReservationDateIST(dateIso: string): {
+  reservationDate: Date;
+  dateStr: string;
+} {
+  if (!isValidIsoDate(dateIso)) {
+    throw new AppError(
+      400,
+      "INVALID_DATE",
+      "Reservation date must be a valid YYYY-MM-DD calendar date."
+    );
+  }
+
+  const dateStr = dateIso.trim();
+  const todayIST = getTodayIST();
+  if (dateStr < todayIST) {
+    throw new AppError(
+      400,
+      "INVALID_DATE",
+      "Reservation date cannot be in the past (IST)."
+    );
+  }
+
+  return {
+    reservationDate: parseDateOnlyUTC(dateStr),
+    dateStr,
+  };
+}
+
+export async function checkRoomAvailabilityRange(
+  roomId: string,
+  checkInIso: string,
+  checkOutIso: string,
+  roomsRequested = 1
+): Promise<RoomAvailabilityRangeResult> {
+  const { checkInDate, checkOutDate, checkIn, checkOut, nights } =
+    validateStayDateRange(checkInIso, checkOutIso);
+
   const room = await prisma.room.findUnique({
-    where: { id: input.roomId },
+    where: { id: roomId },
     select: {
       id: true,
-      name: true,
-      isAvailable: true,
-      maxOccupancy: true,
+      totalUnits: true,
+      isActive: true,
     },
   });
 
   if (!room) {
-    throw new AppError("NOT_FOUND", "Selected room was not found", 404);
+    throw new AppError(404, "NOT_FOUND", "Selected room category was not found.");
   }
 
-  if (!room.isAvailable) {
-    return {
-      available: false,
-      reason: "This room category is currently not accepting enquiries.",
-      blockedDates: [],
-    };
-  }
-
-  const records = await prisma.roomAvailability.findMany({
+  const rows = await prisma.roomAvailability.findMany({
     where: {
-      roomId: room.id,
+      roomId,
       date: {
-        gte: checkIn,
-        lt: checkOut,
+        gte: checkInDate,
+        lt: checkOutDate,
       },
     },
     orderBy: { date: "asc" },
-    select: {
-      date: true,
-      status: true,
-      unitsAvailable: true,
-    },
   });
 
-  const blockingStatuses: AvailabilityStatus[] = ["BOOKED", "BLOCKED"];
-  const blockedDates = records
-    .filter(
-      (rec) =>
-        blockingStatuses.includes(rec.status) ||
-        (rec.unitsAvailable !== null && rec.unitsAvailable === 0)
-    )
-    .map((rec) => formatUtcDateOnly(rec.date));
+  const dailyRows: RoomDailyAvailabilityRow[] = rows.map((row) => ({
+    date: formatDateOnlyUTC(row.date),
+    status: row.status,
+    availableUnits: row.availableUnits,
+    overridePriceInPaise: row.overridePriceInPaise,
+    notes: row.notes,
+  }));
 
-  if (blockedDates.length > 0) {
+  if (dailyRows.length === 0) {
     return {
-      available: false,
-      reason: "Selected dates include unavailable or booked nights.",
-      blockedDates,
+      roomId,
+      checkIn,
+      checkOut,
+      nights,
+      status: "UNCONFIGURED",
+      minAvailableUnits: room.totalUnits ?? null,
+      unavailableDates: [],
+      dailyRows: [],
     };
   }
 
+  const unavailableDates: string[] = [];
+  let hasLimited = false;
+  let minUnits: number | null = null;
+
+  for (const row of dailyRows) {
+    if (row.availableUnits !== null) {
+      minUnits = minUnits === null ? row.availableUnits : Math.min(minUnits, row.availableUnits);
+    }
+
+    const blockedByStatus =
+      row.status === "UNAVAILABLE" || row.status === "MAINTENANCE";
+    const blockedByUnits =
+      row.availableUnits !== null && row.availableUnits < roomsRequested;
+
+    if (blockedByStatus || blockedByUnits) {
+      unavailableDates.push(row.date);
+    } else if (row.status === "LIMITED") {
+      hasLimited = true;
+    }
+  }
+
+  let status: RoomRangeAvailabilityStatus = "AVAILABLE";
+  if (unavailableDates.length > 0) {
+    status = "UNAVAILABLE";
+  } else if (hasLimited) {
+    status = "LIMITED";
+  }
+
   return {
-    available: true,
-    blockedDates: [],
+    roomId,
+    checkIn,
+    checkOut,
+    nights,
+    status,
+    minAvailableUnits: minUnits ?? room.totalUnits ?? null,
+    unavailableDates,
+    dailyRows,
   };
 }
 
-export interface CreateRoomEnquiryInput {
-  roomId?: string | null;
-  guestName: string;
-  contactNumber: string;
-  guestEmail?: string | null;
-  checkInDate: string;
-  checkOutDate: string;
-  guestsCount: number;
-  specialRequirements?: string | null;
+function generateEnquiryReference(prefix: "RLX-RM" | "RLX-TB"): string {
+  const datePart = getTodayIST().replace(/-/g, "");
+  const randomPart = crypto.randomBytes(3).toString("hex").toUpperCase();
+  return `${prefix}-${datePart}-${randomPart}`;
 }
 
-export async function createRoomBookingEnquiry(input: CreateRoomEnquiryInput) {
-  const guestName = sanitizeText(input.guestName, 120);
-  const normalizedPhone = sanitizePhone(input.contactNumber);
-  if (!normalizedPhone) {
+type BookingTxClient = Pick<
+  typeof prisma,
+  "bookingEnquiry" | "tableReservationEnquiry"
+> & {
+  $executeRaw?: typeof prisma.$executeRaw;
+};
+
+async function runWithDedupeTransaction<T>(
+  fn: (tx: BookingTxClient) => Promise<T>
+): Promise<T> {
+  if (typeof prisma.$transaction === "function") {
+    return prisma.$transaction((tx) => fn(tx));
+  }
+  return fn(prisma);
+}
+
+export function computeRoomEnquiryDedupeHash(params: {
+  guestPhone: string;
+  guestEmail?: string | null;
+  roomId?: string | null;
+  checkInIso: string;
+  checkOutIso: string;
+}): string {
+  const normalizedPhone = normalizePhoneForDedupe(params.guestPhone);
+  const normalizedEmail = normalizeEmail(params.guestEmail);
+  const roomKey = params.roomId?.trim() || "any";
+  const raw = `${normalizedPhone}|${normalizedEmail}|${roomKey}|${params.checkInIso}|${params.checkOutIso}`;
+  return crypto.createHash("sha256").update(raw).digest("hex");
+}
+
+export function computeTableReservationDedupeHash(params: {
+  guestPhone: string;
+  diningAreaId?: string | null;
+  dateIso: string;
+  preferredTimeSlot: string;
+}): string {
+  const normalizedPhone = normalizePhoneForDedupe(params.guestPhone);
+  const areaKey = params.diningAreaId?.trim() || "any";
+  const slotKey = sanitizeText(params.preferredTimeSlot).toLowerCase();
+  const raw = `${normalizedPhone}|${areaKey}|${params.dateIso}|${slotKey}`;
+  return crypto.createHash("sha256").update(raw).digest("hex");
+}
+
+export type CreateRoomEnquiryInput = {
+  roomId?: string | null;
+  guestName: string;
+  guestEmail?: string | null;
+  guestPhone: string;
+  checkInDate: string;
+  checkOutDate: string;
+  adultsCount: number;
+  childrenCount?: number;
+  roomsRequested?: number;
+  specialRequests?: string | null;
+};
+
+export async function createRoomBookingEnquiry(
+  input: CreateRoomEnquiryInput,
+  clientIp: string
+): Promise<{
+  enquiry: BookingEnquiry;
+  availabilityStatus: RoomRangeAvailabilityStatus;
+}> {
+  const { checkInDate, checkOutDate, checkIn, checkOut, nights } =
+    validateStayDateRange(input.checkInDate, input.checkOutDate);
+
+  const adultsCount = input.adultsCount;
+  const childrenCount = input.childrenCount ?? 0;
+  const roomsRequested = input.roomsRequested ?? 1;
+
+  if (adultsCount < 1 || childrenCount < 0 || roomsRequested < 1) {
     throw new AppError(
+      400,
       "VALIDATION_ERROR",
-      "Please provide a valid 10 to 15 digit contact number",
-      400
+      "Guest counts and rooms requested must be valid positive values."
     );
   }
 
-  const guestEmail = input.guestEmail ? sanitizeText(input.guestEmail, 160) : null;
-  const specialRequirements = input.specialRequirements
-    ? sanitizeMultilineText(input.specialRequirements, 1000)
-    : null;
+  let availabilityStatus: RoomRangeAvailabilityStatus = "UNCONFIGURED";
+  let estimatedTotalInPaise: number | null = null;
+  let resolvedRoomId: string | null = null;
 
-  const checkIn = parseStrictDateOnly(input.checkInDate, "checkInDate");
-  const checkOut = parseStrictDateOnly(input.checkOutDate, "checkOutDate");
-  const todayIst = getTodayIstDateString();
-
-  if (input.checkInDate < todayIst) {
-    throw new AppError(
-      "INVALID_DATE_RANGE",
-      "Check-in date cannot be in the past",
-      400
-    );
-  }
-
-  if (checkOut <= checkIn) {
-    throw new AppError(
-      "INVALID_DATE_RANGE",
-      "Check-out date must be after check-in date",
-      400
-    );
-  }
-
-  const nights = Math.round((checkOut.getTime() - checkIn.getTime()) / MS_PER_DAY);
-  if (nights > MAX_STAY_NIGHTS) {
-    throw new AppError(
-      "INVALID_DATE_RANGE",
-      `Stay enquiries are limited to ${MAX_STAY_NIGHTS} nights per request`,
-      400
-    );
-  }
-
-  if (!Number.isInteger(input.guestsCount) || input.guestsCount < 1) {
-    throw new AppError("VALIDATION_ERROR", "Guests count must be at least 1", 400);
-  }
-
-  const roomId = input.roomId?.trim() || null;
-
-  if (roomId) {
+  if (input.roomId) {
     const room = await prisma.room.findUnique({
-      where: { id: roomId },
-      select: {
-        id: true,
-        isAvailable: true,
-        maxOccupancy: true,
-      },
+      where: { id: input.roomId },
     });
 
     if (!room) {
-      throw new AppError("NOT_FOUND", "Selected room was not found", 404);
+      throw new AppError(404, "NOT_FOUND", "Selected room category was not found.");
+    }
+    if (!room.isActive) {
+      throw new AppError(
+        409,
+        "ROOM_INACTIVE",
+        "This room category is currently not accepting enquiries."
+      );
     }
 
-    if (!room.isAvailable) {
+    if (room.totalUnits !== null && roomsRequested > room.totalUnits) {
       throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        `Requested rooms (${roomsRequested}) exceed configured room units (${room.totalUnits}).`
+      );
+    }
+
+    if (room.maxAdults !== null && adultsCount > room.maxAdults * roomsRequested) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        `Adults count (${adultsCount}) exceeds room limit (${room.maxAdults * roomsRequested}).`
+      );
+    }
+
+    if (room.maxChildren !== null && childrenCount > room.maxChildren * roomsRequested) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        `Children count (${childrenCount}) exceeds room limit (${room.maxChildren * roomsRequested}).`
+      );
+    }
+
+    if (
+      room.maxOccupancy !== null &&
+      adultsCount + childrenCount > room.maxOccupancy * roomsRequested
+    ) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        `Total guests (${adultsCount + childrenCount}) exceed room occupancy limit (${room.maxOccupancy * roomsRequested}).`
+      );
+    }
+
+    const availability = await checkRoomAvailabilityRange(
+      room.id,
+      checkIn,
+      checkOut,
+      roomsRequested
+    );
+
+    if (availability.status === "UNAVAILABLE") {
+      throw new AppError(
+        409,
         "ROOM_UNAVAILABLE",
-        "Selected room is currently unavailable for enquiries",
-        409
+        "Selected dates are unavailable for this room category.",
+        { unavailableDates: availability.unavailableDates }
       );
     }
 
-    if (room.maxOccupancy !== null && input.guestsCount > room.maxOccupancy) {
-      throw new AppError(
-        "MAX_OCCUPANCY_EXCEEDED",
-        `Selected room accommodates up to ${room.maxOccupancy} guests`,
-        400
+    availabilityStatus = availability.status;
+    resolvedRoomId = room.id;
+
+    if (room.pricePerNightInPaise !== null) {
+      const overrideMap = new Map(
+        availability.dailyRows.map((r) => [r.date, r.overridePriceInPaise])
       );
-    }
-
-    const blockingRecords = await prisma.roomAvailability.findMany({
-      where: {
-        roomId,
-        date: {
-          gte: checkIn,
-          lt: checkOut,
-        },
-        OR: [{ status: { in: ["BOOKED", "BLOCKED"] } }, { unitsAvailable: 0 }],
-      },
-      select: { date: true },
-    });
-
-    if (blockingRecords.length > 0) {
-      throw new AppError(
-        "DATES_UNAVAILABLE",
-        "One or more dates in your selected range are unavailable",
-        409,
-        {
-          blockedDates: blockingRecords.map((r) => formatUtcDateOnly(r.date)),
-        }
+      const stayDates = enumerateDateRange(checkIn, checkOut);
+      let total = 0;
+      for (const d of stayDates) {
+        const nightly = overrideMap.get(d) ?? room.pricePerNightInPaise;
+        total += nightly * roomsRequested;
+      }
+      estimatedTotalInPaise = total;
+    } else if (nights > 0 && availability.dailyRows.length === nights) {
+      const allOverridden = availability.dailyRows.every(
+        (r) => r.overridePriceInPaise !== null
       );
-    }
-  }
-
-  const created = await prisma.$transaction(async (tx) => {
-    const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const duplicate = await tx.bookingEnquiry.findFirst({
-      where: {
-        contactNumber: normalizedPhone,
-        roomId,
-        status: { in: ["PENDING", "CONTACTED"] },
-        createdAt: { gte: since },
-        checkInDate: { lt: checkOut },
-        checkOutDate: { gt: checkIn },
-      },
-      select: {
-        id: true,
-        referenceCode: true,
-        status: true,
-      },
-    });
-
-    if (duplicate) {
-      throw new AppError(
-        "DUPLICATE_ENQUIRY",
-        `An active enquiry (${duplicate.referenceCode}) already exists for these dates`,
-        409,
-        { existingReferenceCode: duplicate.referenceCode }
-      );
-    }
-
-    // Re-verify room availability inside the transaction
-    if (roomId) {
-      const blocking = await tx.roomAvailability.findFirst({
-        where: {
-          roomId,
-          date: {
-            gte: checkIn,
-            lt: checkOut,
-          },
-          OR: [{ status: { in: ["BOOKED", "BLOCKED"] } }, { unitsAvailable: 0 }],
-        },
-        select: { date: true },
-      });
-      if (blocking) {
-        throw new AppError(
-          "DATES_UNAVAILABLE",
-          "One or more dates in your selected range are unavailable",
-          409
+      if (allOverridden) {
+        estimatedTotalInPaise = availability.dailyRows.reduce(
+          (sum, r) => sum + (r.overridePriceInPaise ?? 0) * roomsRequested,
+          0
         );
       }
     }
+  }
 
-    return tx.bookingEnquiry.create({
-      data: {
-        referenceCode: generateReferenceCode("RM"),
-        roomId,
-        guestName,
-        contactNumber: normalizedPhone,
-        guestEmail,
-        checkInDate: checkIn,
-        checkOutDate: checkOut,
-        guestsCount: input.guestsCount,
-        specialRequirements,
-        status: "PENDING",
-        sourceChannel: "WEB",
-      },
-      select: {
-        id: true,
-        referenceCode: true,
-        status: true,
-        checkInDate: true,
-        checkOutDate: true,
-        guestsCount: true,
-        roomId: true,
-        createdAt: true,
-      },
-    });
+  const guestName = sanitizeText(input.guestName);
+  const guestEmail = sanitizeNullableText(input.guestEmail)?.toLowerCase() ?? null;
+  const guestPhone = sanitizeText(input.guestPhone);
+  const specialRequests = sanitizeNullableText(input.specialRequests, {
+    multiline: true,
   });
 
-  return {
-    id: created.id,
-    referenceCode: created.referenceCode,
-    status: created.status,
-    checkInDate: formatUtcDateOnly(created.checkInDate),
-    checkOutDate: formatUtcDateOnly(created.checkOutDate),
-    guestsCount: created.guestsCount,
-    roomId: created.roomId,
-    createdAt: created.createdAt.toISOString(),
-  };
+  const dedupeHash = computeRoomEnquiryDedupeHash({
+    guestPhone,
+    guestEmail,
+    roomId: resolvedRoomId,
+    checkInIso: checkIn,
+    checkOutIso: checkOut,
+  });
+
+  const lockKey = `room_enquiry:${dedupeHash}`;
+  let enquiry: BookingEnquiry;
+
+  try {
+    enquiry = await runWithDedupeTransaction(async (tx) => {
+      if (typeof tx.$executeRaw === "function") {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      }
+
+      const existingActive = await tx.bookingEnquiry.findFirst({
+        where: {
+          dedupeHash,
+          status: { in: ["PENDING", "CONTACTED"] },
+        },
+        select: {
+          id: true,
+          enquiryReference: true,
+        },
+      });
+
+      if (existingActive) {
+        throw new AppError(
+          409,
+          "DUPLICATE_ENQUIRY",
+          `An active room enquiry (${existingActive.enquiryReference}) already exists for these dates and contact details.`
+        );
+      }
+
+      return tx.bookingEnquiry.create({
+        data: {
+          enquiryReference: generateEnquiryReference("RLX-RM"),
+          roomId: resolvedRoomId,
+          userId: null,
+          guestName,
+          guestEmail,
+          guestPhone,
+          checkInDate,
+          checkOutDate,
+          adultsCount,
+          childrenCount,
+          roomsRequested,
+          specialRequests,
+          estimatedTotalInPaise,
+          currency: "INR",
+          paymentIntentRef: null,
+          status: "PENDING",
+          internalNotes: null,
+          handledById: null,
+          dedupeHash,
+          ipAddress: clientIp || null,
+        },
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      throw new AppError(
+        409,
+        "DUPLICATE_ENQUIRY",
+        "An active room enquiry already exists for these dates and contact details."
+      );
+    }
+    throw error;
+  }
+
+  return { enquiry, availabilityStatus };
 }
 
-export interface CreateTableReservationInput {
+export type CreateTableReservationInput = {
   diningAreaId?: string | null;
   guestName: string;
-  contactNumber: string;
   guestEmail?: string | null;
-  preferredDate: string;
-  preferredTime: string;
-  guestsCount: number;
-  additionalRequests?: string | null;
-}
+  guestPhone: string;
+  reservationDate: string;
+  preferredTimeSlot: string;
+  partySize: number;
+  occasion?: string | null;
+  specialRequests?: string | null;
+};
 
 export async function createTableReservationEnquiry(
-  input: CreateTableReservationInput
-) {
-  const guestName = sanitizeText(input.guestName, 120);
-  const normalizedPhone = sanitizePhone(input.contactNumber);
-  if (!normalizedPhone) {
+  input: CreateTableReservationInput,
+  clientIp: string
+): Promise<TableReservationEnquiry> {
+  const { reservationDate, dateStr } = validateReservationDateIST(
+    input.reservationDate
+  );
+
+  const partySize = input.partySize;
+  if (partySize < 1 || partySize > 100) {
     throw new AppError(
+      400,
       "VALIDATION_ERROR",
-      "Please provide a valid 10 to 15 digit contact number",
-      400
+      "Party size must be between 1 and 100 guests."
     );
   }
 
-  const guestEmail = input.guestEmail ? sanitizeText(input.guestEmail, 160) : null;
-  const preferredTime = sanitizeText(input.preferredTime, 40);
-  const additionalRequests = input.additionalRequests
-    ? sanitizeMultilineText(input.additionalRequests, 1000)
-    : null;
-
-  const preferredDate = parseStrictDateOnly(input.preferredDate, "preferredDate");
-  const todayIst = getTodayIstDateString();
-  if (input.preferredDate < todayIst) {
-    throw new AppError(
-      "INVALID_DATE",
-      "Preferred reservation date cannot be in the past",
-      400
-    );
-  }
-
-  if (!Number.isInteger(input.guestsCount) || input.guestsCount < 1) {
-    throw new AppError("VALIDATION_ERROR", "Guests count must be at least 1", 400);
-  }
-
-  const diningAreaId = input.diningAreaId?.trim() || null;
-
-  if (diningAreaId) {
+  let resolvedAreaId: string | null = null;
+  if (input.diningAreaId) {
     const area = await prisma.diningArea.findUnique({
-      where: { id: diningAreaId },
-      select: { id: true, isActive: true },
+      where: { id: input.diningAreaId },
     });
 
     if (!area) {
-      throw new AppError("NOT_FOUND", "Selected dining area was not found", 404);
+      throw new AppError(404, "NOT_FOUND", "Selected dining space was not found.");
     }
 
     if (!area.isActive) {
       throw new AppError(
+        409,
         "DINING_AREA_INACTIVE",
-        "Selected dining area is currently inactive",
-        409
+        "This dining space is currently inactive."
       );
     }
+
+    if (!area.isReservable) {
+      throw new AppError(
+        409,
+        "DINING_AREA_NOT_RESERVABLE",
+        "This space does not accept advance table reservations."
+      );
+    }
+
+    if (area.minPartySize !== null && partySize < area.minPartySize) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        `Minimum party size for ${area.name} is ${area.minPartySize} guests.`
+      );
+    }
+
+    if (area.maxPartySize !== null && partySize > area.maxPartySize) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        `Maximum party size for ${area.name} is ${area.maxPartySize} guests.`
+      );
+    } else if (
+      area.maxPartySize === null &&
+      area.capacity !== null &&
+      partySize > area.capacity
+    ) {
+      throw new AppError(
+        400,
+        "VALIDATION_ERROR",
+        `Party size (${partySize}) exceeds capacity (${area.capacity}) for ${area.name}.`
+      );
+    }
+
+    resolvedAreaId = area.id;
   }
 
-  const created = await prisma.$transaction(async (tx) => {
-    const duplicate = await tx.tableReservationEnquiry.findFirst({
-      where: {
-        contactNumber: normalizedPhone,
-        diningAreaId,
-        preferredDate,
-        preferredTime,
-        status: { in: ["PENDING", "CONTACTED"] },
-      },
-      select: {
-        id: true,
-        referenceCode: true,
-      },
-    });
-
-    if (duplicate) {
-      throw new AppError(
-        "DUPLICATE_RESERVATION",
-        `An active reservation enquiry (${duplicate.referenceCode}) already exists for this date and time`,
-        409,
-        { existingReferenceCode: duplicate.referenceCode }
-      );
-    }
-
-    return tx.tableReservationEnquiry.create({
-      data: {
-        referenceCode: generateReferenceCode("TB"),
-        diningAreaId,
-        guestName,
-        contactNumber: normalizedPhone,
-        guestEmail,
-        preferredDate,
-        preferredTime,
-        guestsCount: input.guestsCount,
-        additionalRequests,
-        status: "PENDING",
-      },
-      select: {
-        id: true,
-        referenceCode: true,
-        status: true,
-        diningAreaId: true,
-        preferredDate: true,
-        preferredTime: true,
-        guestsCount: true,
-        createdAt: true,
-      },
-    });
+  const guestName = sanitizeText(input.guestName);
+  const guestEmail = sanitizeNullableText(input.guestEmail)?.toLowerCase() ?? null;
+  const guestPhone = sanitizeText(input.guestPhone);
+  const preferredTimeSlot = sanitizeText(input.preferredTimeSlot);
+  const occasion = sanitizeNullableText(input.occasion);
+  const specialRequests = sanitizeNullableText(input.specialRequests, {
+    multiline: true,
   });
 
-  return {
-    id: created.id,
-    referenceCode: created.referenceCode,
-    status: created.status,
-    diningAreaId: created.diningAreaId,
-    preferredDate: formatUtcDateOnly(created.preferredDate),
-    preferredTime: created.preferredTime,
-    guestsCount: created.guestsCount,
-    createdAt: created.createdAt.toISOString(),
-  };
+  const dedupeHash = computeTableReservationDedupeHash({
+    guestPhone,
+    diningAreaId: resolvedAreaId,
+    dateIso: dateStr,
+    preferredTimeSlot,
+  });
+
+  const lockKey = `table_reservation:${dedupeHash}`;
+
+  try {
+    return await runWithDedupeTransaction(async (tx) => {
+      if (typeof tx.$executeRaw === "function") {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+      }
+
+      const existingActive = await tx.tableReservationEnquiry.findFirst({
+        where: {
+          dedupeHash,
+          status: { in: ["PENDING", "CONTACTED"] },
+        },
+        select: {
+          id: true,
+          enquiryReference: true,
+        },
+      });
+
+      if (existingActive) {
+        throw new AppError(
+          409,
+          "DUPLICATE_ENQUIRY",
+          `An active table reservation enquiry (${existingActive.enquiryReference}) already exists for this date, time slot, and phone number.`
+        );
+      }
+
+      return tx.tableReservationEnquiry.create({
+        data: {
+          enquiryReference: generateEnquiryReference("RLX-TB"),
+          diningAreaId: resolvedAreaId,
+          userId: null,
+          guestName,
+          guestEmail,
+          guestPhone,
+          reservationDate,
+          preferredTimeSlot,
+          partySize,
+          occasion,
+          specialRequests,
+          status: "PENDING",
+          internalNotes: null,
+          handledById: null,
+          dedupeHash,
+          ipAddress: clientIp || null,
+        },
+      });
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === "P2002"
+    ) {
+      throw new AppError(
+        409,
+        "DUPLICATE_ENQUIRY",
+        "An active table reservation enquiry already exists for this date, time slot, and phone number."
+      );
+    }
+    throw error;
+  }
 }

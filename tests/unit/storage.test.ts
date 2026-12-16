@@ -1,159 +1,197 @@
-import fs from "node:fs/promises";
+import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AppError } from "@/lib/api-response";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  MAX_IMAGE_UPLOAD_BYTES,
-  detectImageFormat,
-  readLocalUpload,
-  uploadImage,
+  getImageSlot,
+  IMAGE_SLOT_LIST,
+  IMAGE_SLOTS,
+  isValidImageSlotKey,
+  resolveSlotMedia,
+} from "@/lib/image-slots";
+import {
+  deleteLocalUploadIfExists,
+  detectImageMagicBytes,
+  resolveLocalUploadPath,
+  storeImageBuffer,
+  validateImageUpload,
 } from "@/lib/storage";
 
-function makeJpegBuffer(totalBytes = 64): Buffer {
-  const buf = Buffer.alloc(totalBytes, 0x00);
-  buf[0] = 0xff;
-  buf[1] = 0xd8;
-  buf[2] = 0xff;
-  buf[3] = 0xe0;
-  return buf;
-}
+const JPEG_BYTES = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+]);
+const PNG_BYTES = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+]);
+const WEBP_BYTES = Buffer.concat([
+  Buffer.from("RIFF", "ascii"),
+  Buffer.from([0x24, 0x00, 0x00, 0x00]),
+  Buffer.from("WEBP", "ascii"),
+  Buffer.from([0x56, 0x50, 0x38, 0x20]),
+]);
+const AVIF_BYTES = Buffer.concat([
+  Buffer.from([0x00, 0x00, 0x00, 0x18]),
+  Buffer.from("ftypavif", "ascii"),
+  Buffer.from([0x00, 0x00, 0x00, 0x00]),
+]);
 
-function makePngBuffer(): Buffer {
-  const buf = Buffer.alloc(32, 0x00);
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0);
-  return buf;
-}
-
-function makeWebpBuffer(): Buffer {
-  const buf = Buffer.alloc(32, 0x00);
-  buf.write("RIFF", 0, "ascii");
-  buf.write("WEBP", 8, "ascii");
-  return buf;
-}
-
-function makeAvifBuffer(brand: "avif" | "avis" = "avif"): Buffer {
-  const buf = Buffer.alloc(32, 0x00);
-  buf.write("ftyp", 4, "ascii");
-  buf.write(brand, 8, "ascii");
-  return buf;
-}
-
-describe("storage — magic-byte image detection", () => {
-  it("detects valid JPEG, PNG, WebP, and AVIF magic bytes", () => {
-    expect(detectImageFormat(makeJpegBuffer())).toEqual({ ext: "jpg", mime: "image/jpeg" });
-    expect(detectImageFormat(makePngBuffer())).toEqual({ ext: "png", mime: "image/png" });
-    expect(detectImageFormat(makeWebpBuffer())).toEqual({ ext: "webp", mime: "image/webp" });
-    expect(detectImageFormat(makeAvifBuffer("avif"))).toEqual({
-      ext: "avif",
-      mime: "image/avif",
-    });
-    expect(detectImageFormat(makeAvifBuffer("avis"))).toEqual({
-      ext: "avif",
-      mime: "image/avif",
-    });
+describe("Image magic-byte detection and upload validation", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
   });
 
-  it("rejects SVG, HTML, JS, and short/unknown buffers", () => {
-    expect(detectImageFormat(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))).toBeNull();
-    expect(detectImageFormat(Buffer.from("<!DOCTYPE html><script>alert(1)</script>"))).toBeNull();
-    expect(detectImageFormat(Buffer.from("console.log('not an image');"))).toBeNull();
-    expect(detectImageFormat(Buffer.from([0xff, 0xd8, 0xff]))).toBeNull(); // < 12 bytes
+  it("detects JPEG, PNG, WebP, and AVIF magic bytes and rejects non-raster signatures", () => {
+    expect(detectImageMagicBytes(JPEG_BYTES)).toEqual({ ext: "jpg", mime: "image/jpeg" });
+    expect(detectImageMagicBytes(PNG_BYTES)).toEqual({ ext: "png", mime: "image/png" });
+    expect(detectImageMagicBytes(WEBP_BYTES)).toEqual({ ext: "webp", mime: "image/webp" });
+    expect(detectImageMagicBytes(AVIF_BYTES)).toEqual({ ext: "avif", mime: "image/avif" });
+
+    expect(detectImageMagicBytes(Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))).toBeNull();
+    expect(detectImageMagicBytes(Buffer.from("%PDF-1.5\n1 0 obj"))).toBeNull();
+    expect(detectImageMagicBytes(Buffer.from([0xff, 0xd8, 0xff]))).toBeNull();
+  });
+
+  it("rejects empty files (400), oversized files (413), dangerous MIMEs, and spoofed files (415)", () => {
+    expect(() => validateImageUpload(Buffer.alloc(0), "image/png", "a.png")).toThrowError(
+      /empty/i
+    );
+
+    vi.stubEnv("MAX_UPLOAD_BYTES", "10");
+    expect(() => validateImageUpload(PNG_BYTES, "image/png", "big.png")).toThrow();
+    try {
+      validateImageUpload(PNG_BYTES, "image/png", "big.png");
+    } catch (err) {
+      expect(err).toMatchObject({ status: 413, code: "PAYLOAD_TOO_LARGE" });
+    }
+    vi.unstubAllEnvs();
+
+    // SVG / PDF / JS rejected with 415
+    for (const mime of [
+      "image/svg+xml",
+      "text/html",
+      "application/javascript",
+      "application/pdf",
+    ]) {
+      expect(() => validateImageUpload(PNG_BYTES, mime, "file.png")).toThrow();
+      try {
+        validateImageUpload(PNG_BYTES, mime, "file.png");
+      } catch (err) {
+        expect(err).toMatchObject({ status: 415, code: "UNSUPPORTED_MEDIA_TYPE" });
+      }
+    }
+
+    // Mismatched declared MIME vs magic bytes
+    try {
+      validateImageUpload(PNG_BYTES, "image/jpeg", "fake.jpg");
+      expect.unreachable("Should have rejected spoofed MIME");
+    } catch (err) {
+      expect(err).toMatchObject({ status: 415, code: "UNSUPPORTED_MEDIA_TYPE" });
+    }
+
+    // Disallowed extension
+    try {
+      validateImageUpload(PNG_BYTES, "image/png", "payload.svg");
+      expect.unreachable("Should have rejected .svg extension");
+    } catch (err) {
+      expect(err).toMatchObject({ status: 415, code: "UNSUPPORTED_MEDIA_TYPE" });
+    }
   });
 });
 
-describe("storage — upload validation & local disk adapter", () => {
+describe("Local upload path traversal protection & filesystem storage", () => {
   let tempDir: string;
-  const savedEnv: Record<string, string | undefined> = {};
 
-  beforeEach(async () => {
-    tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "relax-storage-test-"));
-    for (const key of [
-      "LOCAL_UPLOAD_DIR",
-      "CLOUDINARY_CLOUD_NAME",
-      "CLOUDINARY_API_KEY",
-      "CLOUDINARY_API_SECRET",
+  beforeEach(() => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "relax-upload-test-"));
+    vi.stubEnv("UPLOAD_STORAGE_DIR", tempDir);
+    vi.stubEnv("CLOUDINARY_CLOUD_NAME", "");
+    vi.stubEnv("CLOUDINARY_API_KEY", "");
+    vi.stubEnv("CLOUDINARY_API_SECRET", "");
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("blocks path traversal and malformed keys while resolving valid UUID keys", () => {
+    const validKey = "12345678-1234-4123-8123-1234567890ab.png";
+    const resolved = resolveLocalUploadPath(validKey);
+    expect(resolved.safeKey).toBe(validKey);
+    expect(resolved.contentType).toBe("image/png");
+    expect(resolved.filePath.startsWith(path.resolve(tempDir) + path.sep)).toBe(true);
+
+    for (const badKey of [
+      "../secret.png",
+      "..\\secret.png",
+      "12345678-1234-4123-8123-1234567890ab.svg",
+      "short.jpg",
+      "subdir/12345678-1234-4123-8123-1234567890ab.jpg",
     ]) {
-      savedEnv[key] = process.env[key];
-    }
-    process.env.LOCAL_UPLOAD_DIR = tempDir;
-    process.env.CLOUDINARY_CLOUD_NAME = "";
-    process.env.CLOUDINARY_API_KEY = "";
-    process.env.CLOUDINARY_API_SECRET = "";
-  });
-
-  afterEach(async () => {
-    for (const [key, value] of Object.entries(savedEnv)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
+      expect(() => resolveLocalUploadPath(badKey)).toThrow();
+      try {
+        resolveLocalUploadPath(badKey);
+      } catch (err) {
+        expect(err).toMatchObject({ status: 400, code: "INVALID_KEY" });
       }
     }
-    await fs.rm(tempDir, { recursive: true, force: true });
   });
 
-  it("writes valid image to local disk and reads it back via readLocalUpload", async () => {
-    const png = makePngBuffer();
-    const result = await uploadImage({ buffer: png, slotKey: "hero" });
-
-    expect(result.provider).toBe("local");
-    expect(result.mimeType).toBe("image/png");
-    expect(result.sizeBytes).toBe(png.length);
-    expect(result.storageKey).toMatch(/^[a-f0-9-]+\.png$/);
-    expect(result.url).toBe(`/api/uploads/${result.storageKey}`);
-
-    const readBack = await readLocalUpload(result.storageKey);
-    expect(readBack).not.toBeNull();
-    expect(readBack?.mimeType).toBe("image/png");
-    expect(readBack?.buffer.equals(png)).toBe(true);
-  });
-
-  it("rejects empty files and files exceeding 5MB", async () => {
-    await expect(uploadImage({ buffer: Buffer.alloc(0) })).rejects.toMatchObject({
-      code: "INVALID_FILE",
-      status: 400,
+  it("writes validated image buffers to local storage and deletes cleanly", async () => {
+    const stored = await storeImageBuffer({
+      buffer: PNG_BYTES,
+      mimeType: "image/png",
+      filename: "dining-hall.png",
     });
 
-    const overLimit = makeJpegBuffer(MAX_IMAGE_UPLOAD_BYTES + 1);
-    await expect(uploadImage({ buffer: overLimit })).rejects.toMatchObject({
-      code: "FILE_TOO_LARGE",
-      status: 400,
-    });
+    expect(stored.storageProvider).toBe("LOCAL");
+    expect(stored.url).toBe(`/api/uploads/${stored.storageKey}`);
+    expect(stored.mimeType).toBe("image/png");
+    expect(stored.sizeBytes).toBe(PNG_BYTES.length);
 
-    // Exactly 5MB should succeed
-    const atLimit = makeJpegBuffer(MAX_IMAGE_UPLOAD_BYTES);
-    const ok = await uploadImage({ buffer: atLimit });
-    expect(ok.provider).toBe("local");
-    expect(ok.sizeBytes).toBe(MAX_IMAGE_UPLOAD_BYTES);
+    const diskPath = path.join(tempDir, stored.storageKey);
+    expect(fs.existsSync(diskPath)).toBe(true);
+    expect(fs.readFileSync(diskPath)).toEqual(PNG_BYTES);
+
+    await deleteLocalUploadIfExists(stored.storageKey);
+    expect(fs.existsSync(diskPath)).toBe(false);
   });
+});
 
-  it("rejects disguised SVG/HTML/JS payloads and unknown slot keys", async () => {
-    const fakePngWithSvg = Buffer.from(
-      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+describe("Centralized image slot registry", () => {
+  it("defines all canonical slots with placeholder SVGs and safe fallback resolution", () => {
+    expect(IMAGE_SLOT_LIST.length).toBeGreaterThanOrEqual(25);
+    expect(isValidImageSlotKey("hero")).toBe(true);
+    expect(isValidImageSlotKey("signature_biryani")).toBe(true);
+    expect(isValidImageSlotKey("gallery_events_ambience")).toBe(true);
+    expect(isValidImageSlotKey("unknown_slot")).toBe(false);
+
+    expect(getImageSlot("hero")?.defaultUrl).toBe(IMAGE_SLOTS.hero.defaultUrl);
+    expect(getImageSlot("unknown_slot")).toBeNull();
+
+    const defaultHero = resolveSlotMedia("hero");
+    expect(defaultHero.url).toBe("/placeholders/hero.svg");
+    expect(defaultHero.aspectRatio).toBe("16:9");
+
+    const overridden = resolveSlotMedia(
+      "hero",
+      { hero: { url: "/api/uploads/hero-photo.jpg", alt: "Relax Hero" } },
+      null,
+      null
     );
-    await expect(uploadImage({ buffer: fakePngWithSvg })).rejects.toBeInstanceOf(AppError);
-    await expect(uploadImage({ buffer: fakePngWithSvg })).rejects.toMatchObject({
-      code: "INVALID_FILE_TYPE",
-      status: 400,
+    expect(overridden).toEqual({
+      url: "/api/uploads/hero-photo.jpg",
+      alt: "Relax Hero",
+      aspectRatio: "16:9",
     });
 
-    const validJpg = makeJpegBuffer();
-    await expect(uploadImage({ buffer: validJpg, slotKey: "nonexistent_slot" })).rejects.toMatchObject(
-      {
-        code: "INVALID_SLOT_KEY",
-        status: 400,
-      }
+    const explicit = resolveSlotMedia(
+      "hero",
+      { hero: { url: "/api/uploads/hero-photo.jpg", alt: "Relax Hero" } },
+      "/api/uploads/explicit.webp",
+      "Explicit Alt"
     );
-  });
-
-  it("rejects path traversal and invalid upload keys in readLocalUpload", async () => {
-    expect(await readLocalUpload("../package.json")).toBeNull();
-    expect(await readLocalUpload("..\\package.json")).toBeNull();
-    expect(await readLocalUpload("subdir/550e8400-e29b-41d4-a716-446655440000.png")).toBeNull();
-    expect(await readLocalUpload("550e8400-e29b-41d4-a716-446655440000.svg")).toBeNull();
-    expect(await readLocalUpload("550e8400-e29b-41d4-a716-446655440000.js")).toBeNull();
-    expect(await readLocalUpload("not-a-valid-key!.png")).toBeNull();
-    expect(await readLocalUpload("550e8400-e29b-41d4-a716-446655440000.png")).toBeNull();
+    expect(explicit.url).toBe("/api/uploads/explicit.webp");
+    expect(explicit.alt).toBe("Explicit Alt");
   });
 });

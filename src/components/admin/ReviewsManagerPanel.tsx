@@ -1,419 +1,301 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, Lock, RefreshCw, Star, Trash2, XCircle } from "lucide-react";
+import type { AdminRole, ModerationStatus } from "@prisma/client";
+import { Check, Star, Trash2, X } from "lucide-react";
+import {
+  deleteTestimonialAction,
+  moderateTestimonialAction,
+} from "@/app/admin/actions";
+import type { AdminTestimonialRow } from "@/components/admin/AdminTypes";
 import {
   Badge,
   Button,
   Card,
   CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
   EmptyState,
-  ErrorState,
   Modal,
-  Pagination,
   Select,
-  Skeleton,
   Textarea,
   useToast,
 } from "@/components/ui";
-import { AdminApiError, adminFetch, formatEnumLabel } from "./adminApi";
-import type {
-  AdminRole,
-  ModerationStatus,
-  PaginationMeta,
-  TestimonialDTO,
-} from "./AdminTypes";
-
-const STATUS_FILTERS: Array<{ value: string; label: string }> = [
-  { value: "", label: "All reviews" },
-  { value: "PENDING", label: "Pending moderation" },
-  { value: "APPROVED", label: "Approved" },
-  { value: "REJECTED", label: "Rejected" },
-];
 
 export interface ReviewsManagerPanelProps {
-  role: AdminRole;
+  currentUserRole: AdminRole;
+  testimonials: AdminTestimonialRow[];
+  onUpdateTestimonial: (row: AdminTestimonialRow) => void;
+  onDeleteTestimonial: (id: string) => void;
 }
 
-export function ReviewsManagerPanel({ role }: ReviewsManagerPanelProps) {
-  const { showToast } = useToast();
-  const [reviews, setReviews] = React.useState<TestimonialDTO[]>([]);
-  const [meta, setMeta] = React.useState<PaginationMeta>({
-    page: 1,
-    limit: 12,
-    total: 0,
-    totalPages: 1,
-  });
-  const [statusFilter, setStatusFilter] = React.useState("");
-  const [page, setPage] = React.useState(1);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
+const FILTER_OPTIONS = [
+  { value: "ALL", label: "All Reviews" },
+  { value: "PENDING", label: "Pending Moderation" },
+  { value: "APPROVED", label: "Approved (Published)" },
+  { value: "REJECTED", label: "Rejected (Hidden)" },
+];
 
-  const [modalOpen, setModalOpen] = React.useState(false);
-  const [activeReview, setActiveReview] = React.useState<TestimonialDTO | null>(null);
-  const [modStatus, setModStatus] = React.useState<ModerationStatus>("APPROVED");
-  const [modFeatured, setModFeatured] = React.useState(false);
-  const [modNotes, setModNotes] = React.useState("");
-  const [saving, setSaving] = React.useState(false);
+function badgeForModeration(status: ModerationStatus) {
+  switch (status) {
+    case "PENDING":
+      return "rust" as const;
+    case "APPROVED":
+      return "sage" as const;
+    case "REJECTED":
+      return "outline" as const;
+  }
+}
 
-  const loadReviews = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    const params = new URLSearchParams({
-      scope: "all",
-      page: String(page),
-      limit: "12",
-    });
-    if (statusFilter) params.set("status", statusFilter);
+export function ReviewsManagerPanel({
+  currentUserRole,
+  testimonials,
+  onUpdateTestimonial,
+  onDeleteTestimonial,
+}: ReviewsManagerPanelProps) {
+  const { pushToast } = useToast();
+  const isAdmin = currentUserRole === "ADMIN";
 
-    try {
-      const res = await adminFetch<TestimonialDTO[]>(
-        `/api/testimonials?${params.toString()}`
-      );
-      setReviews(res.data);
-      if (res.meta) setMeta(res.meta);
-    } catch (err) {
-      setError(
-        err instanceof AdminApiError ? err.message : "Failed to load reviews."
-      );
-    } finally {
-      setLoading(false);
+  const [statusFilter, setStatusFilter] = React.useState("ALL");
+  const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [noteModalItem, setNoteModalItem] = React.useState<AdminTestimonialRow | null>(
+    null
+  );
+  const [noteDraft, setNoteDraft] = React.useState("");
+
+  const filtered = React.useMemo(() => {
+    if (statusFilter === "ALL") return testimonials;
+    return testimonials.filter((r) => r.status === statusFilter);
+  }, [testimonials, statusFilter]);
+
+  const handleModerate = async (
+    item: AdminTestimonialRow,
+    patch: {
+      status?: ModerationStatus;
+      isFeatured?: boolean;
+      moderationNotes?: string | null;
     }
-  }, [page, statusFilter]);
-
-  React.useEffect(() => {
-    let active = true;
-    (async () => {
-      const params = new URLSearchParams({
-        scope: "all",
-        page: String(page),
-        limit: "12",
-      });
-      if (statusFilter) params.set("status", statusFilter);
-
-      try {
-        const res = await adminFetch<TestimonialDTO[]>(
-          `/api/testimonials?${params.toString()}`
-        );
-        if (!active) return;
-        setReviews(res.data);
-        if (res.meta) setMeta(res.meta);
-        setError(null);
-      } catch (err) {
-        if (!active) return;
-        setError(
-          err instanceof AdminApiError ? err.message : "Failed to load reviews."
-        );
-      } finally {
-        if (active) setLoading(false);
+  ) => {
+    setBusyId(item.id);
+    try {
+      const res = await moderateTestimonialAction(item.id, patch);
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Moderation failed",
+          description: res.error.message,
+        });
+        return;
       }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [page, statusFilter]);
-
-  async function quickModerate(
-    review: TestimonialDTO,
-    patch: { status?: ModerationStatus; isFeatured?: boolean }
-  ) {
-    try {
-      await adminFetch(`/api/testimonials/${review.id}`, {
-        method: "PATCH",
-        body: JSON.stringify(patch),
-      });
-      showToast({
-        title: `Updated review by ${review.guestName}`,
-        variant: "success",
-      });
-      await loadReviews();
-    } catch (err) {
-      showToast({
-        title: "Moderation update failed",
-        description: err instanceof AdminApiError ? err.message : "Update failed.",
-        variant: "error",
-      });
-    }
-  }
-
-  function openModerationModal(review: TestimonialDTO) {
-    setActiveReview(review);
-    setModStatus(review.status);
-    setModFeatured(review.isFeatured);
-    setModNotes(review.moderatorNotes ?? "");
-    setModalOpen(true);
-  }
-
-  async function handleSaveModeration(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!activeReview) return;
-    setSaving(true);
-    try {
-      await adminFetch(`/api/testimonials/${activeReview.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({
-          status: modStatus,
-          isFeatured: modFeatured,
-          moderatorNotes: modNotes.trim() || null,
-        }),
-      });
-      showToast({
-        title: `Saved moderation for ${activeReview.guestName}`,
-        variant: "success",
-      });
-      setModalOpen(false);
-      await loadReviews();
-    } catch (err) {
-      showToast({
-        title: "Save failed",
-        description: err instanceof AdminApiError ? err.message : "Save failed.",
-        variant: "error",
-      });
+      onUpdateTestimonial(res.data);
+      pushToast({ tone: "success", title: "Review updated" });
     } finally {
-      setSaving(false);
+      setBusyId(null);
     }
-  }
+  };
 
-  async function handleDelete(review: TestimonialDTO) {
-    if (role !== "ADMIN") return;
-    if (!window.confirm(`Permanently delete review by "${review.guestName}"?`)) {
-      return;
-    }
+  const handleSaveNotes = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!noteModalItem) return;
+    await handleModerate(noteModalItem, {
+      moderationNotes: noteDraft.trim() || null,
+    });
+    setNoteModalItem(null);
+  };
+
+  const handleDelete = async (item: AdminTestimonialRow) => {
+    if (!isAdmin) return;
+    setBusyId(item.id);
     try {
-      await adminFetch(`/api/testimonials/${review.id}`, { method: "DELETE" });
-      showToast({
-        title: `Deleted review by ${review.guestName}`,
-        variant: "success",
-      });
-      await loadReviews();
-    } catch (err) {
-      showToast({
-        title: "Delete failed",
-        description: err instanceof AdminApiError ? err.message : "Delete failed.",
-        variant: "error",
-      });
+      const res = await deleteTestimonialAction(item.id);
+      if (!res.ok) {
+        pushToast({ tone: "error", title: "Delete failed", description: res.error.message });
+        return;
+      }
+      onDeleteTestimonial(item.id);
+      pushToast({ tone: "success", title: "Review deleted" });
+    } finally {
+      setBusyId(null);
     }
-  }
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-2xl font-bold text-[#4A3728]">
-            Guest Reviews Moderation
-          </h2>
-          <p className="text-sm text-[#5C534B]">
-            Only approved reviews are shown publicly. Permanent deletion is restricted to ADMIN accounts.
-          </p>
-        </div>
+      <Card tone="warm">
+        <CardHeader className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="text-2xl text-[#4A3728]">
+                Customer Review Moderation
+              </CardTitle>
+              <CardDescription>
+                Only <strong>APPROVED</strong> reviews appear on public pages and
+                contribute to guest rating statistics. Moderation notes stay
+                strictly private.
+              </CardDescription>
+            </div>
+            <div className="w-full sm:w-56">
+              <Select
+                aria-label="Filter reviews by moderation status"
+                value={statusFilter}
+                options={FILTER_OPTIONS}
+                onChange={(e) => setStatusFilter(e.target.value)}
+              />
+            </div>
+          </div>
+        </CardHeader>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {role !== "ADMIN" && (
-            <Badge variant="outline">
-              <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-              Delete: ADMIN only
-            </Badge>
-          )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void loadReviews()}
-            isLoading={loading}
-          >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Refresh
-          </Button>
-        </div>
-      </div>
-
-      <Select
-        label="Filter by Moderation Status"
-        value={statusFilter}
-        onChange={(e) => {
-          setStatusFilter(e.target.value);
-          setPage(1);
-        }}
-        options={STATUS_FILTERS}
-        wrapperClassName="w-full sm:w-60"
-      />
-
-      {error && (
-        <ErrorState
-          description={error}
-          action={
-            <Button variant="outline" onClick={() => void loadReviews()}>
-              Retry
-            </Button>
-          }
-        />
-      )}
-
-      {loading ? (
-        <div className="space-y-3">
-          {Array.from({ length: 3 }).map((_, i) => (
-            <Skeleton key={i} className="h-36 w-full rounded-lg" />
-          ))}
-        </div>
-      ) : reviews.length === 0 ? (
-        <EmptyState
-          title="No guest reviews yet"
-          description="Authentic guest reviews submitted via the public /reviews page will appear here for moderation."
-        />
-      ) : (
-        <div className="space-y-4">
-          {reviews.map((review) => (
-            <Card key={review.id} elevated>
-              <CardContent className="space-y-3 pt-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1">
+        <CardContent className="space-y-3">
+          {filtered.length === 0 ? (
+            <EmptyState
+              title="No reviews in this queue"
+              description="Guest reviews submitted on the Reviews page enter PENDING status for your team to verify and approve."
+            />
+          ) : (
+            filtered.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-xl border border-[#4A3728]/15 bg-[#F5EFE6]/70 p-4"
+              >
+                <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+                  <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="font-serif text-xl font-bold text-[#4A3728]">
-                        {review.guestName}
-                      </h3>
-                      <Badge
-                        variant={
-                          review.status === "APPROVED"
-                            ? "confirmed"
-                            : review.status === "REJECTED"
-                              ? "cancelled"
-                              : "pending"
-                        }
-                      >
-                        {formatEnumLabel(review.status)}
+                      <span className="font-serif text-xl font-semibold text-[#4A3728]">
+                        {item.guestName}
+                      </span>
+                      <Badge variant={badgeForModeration(item.status)}>
+                        {item.status}
                       </Badge>
-                      {review.isFeatured && (
-                        <Badge variant="mocha">
-                          <Star className="h-3 w-3" aria-hidden="true" />
-                          Featured
-                        </Badge>
-                      )}
-                      {review.rating !== null && (
-                        <Badge variant="outline">Rating: {review.rating} / 5</Badge>
-                      )}
+                      <Badge variant="oat">{item.rating} / 5 ★</Badge>
+                      {item.isFeatured ? (
+                        <Badge variant="mocha">Featured on Home</Badge>
+                      ) : null}
                     </div>
-                    <p className="text-xs text-[#5C534B]">
-                      {[review.guestLocation, review.visitContext]
-                        .filter(Boolean)
-                        .join(" · ") || "Guest visit"}
+
+                    {item.title ? (
+                      <p className="text-sm font-semibold text-[#4A3728]">
+                        {item.title}
+                      </p>
+                    ) : null}
+
+                    <p className="text-sm leading-relaxed text-[#2A2A2A]">
+                      {item.comment}
                     </p>
+
+                    <p className="text-xs text-[#2A2A2A]/75">
+                      {item.guestLocation ? `Location: ${item.guestLocation} • ` : ""}
+                      {item.visitContext ? `Visit: ${item.visitContext} • ` : ""}
+                      Submitted {item.createdAt.slice(0, 10)}
+                      {item.moderatedByName
+                        ? ` • Moderated by ${item.moderatedByName}`
+                        : ""}
+                    </p>
+
+                    {item.moderationNotes ? (
+                      <p className="rounded-md bg-[#FAF6F0] px-2.5 py-1.5 text-xs text-[#4A3728]">
+                        <strong>Private moderation note:</strong>{" "}
+                        {item.moderationNotes}
+                      </p>
+                    ) : null}
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
-                    {review.status !== "APPROVED" && (
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    {item.status !== "APPROVED" ? (
                       <Button
-                        variant="outline"
+                        variant="sage"
                         size="sm"
-                        onClick={() =>
-                          void quickModerate(review, { status: "APPROVED" })
-                        }
+                        loading={busyId === item.id}
+                        leftIcon={<Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                        onClick={() => handleModerate(item, { status: "APPROVED" })}
                       >
-                        <CheckCircle2 className="h-3.5 w-3.5 text-[#4B5941]" aria-hidden="true" />
                         Approve
                       </Button>
-                    )}
-                    {review.status !== "REJECTED" && (
+                    ) : null}
+
+                    {item.status !== "REJECTED" ? (
                       <Button
                         variant="outline"
                         size="sm"
+                        loading={busyId === item.id}
+                        leftIcon={<X className="h-3.5 w-3.5" aria-hidden="true" />}
                         onClick={() =>
-                          void quickModerate(review, { status: "REJECTED" })
+                          handleModerate(item, { status: "REJECTED", isFeatured: false })
                         }
                       >
-                        <XCircle className="h-3.5 w-3.5 text-[#8B3D33]" aria-hidden="true" />
                         Reject
                       </Button>
-                    )}
+                    ) : null}
+
                     <Button
-                      variant="secondary"
+                      variant={item.isFeatured ? "secondary" : "outline"}
                       size="sm"
-                      onClick={() => openModerationModal(review)}
+                      disabled={busyId === item.id}
+                      leftIcon={<Star className="h-3.5 w-3.5" aria-hidden="true" />}
+                      onClick={() =>
+                        handleModerate(item, { isFeatured: !item.isFeatured })
+                      }
                     >
-                      Notes &amp; Feature
+                      {item.isFeatured ? "Featured" : "Feature"}
                     </Button>
-                    {role === "ADMIN" && (
+
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setNoteModalItem(item);
+                        setNoteDraft(item.moderationNotes ?? "");
+                      }}
+                    >
+                      Notes
+                    </Button>
+
+                    {isAdmin ? (
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => void handleDelete(review)}
-                        className="text-[#8B3D33] hover:bg-[#F8EAE8]"
+                        loading={busyId === item.id}
+                        leftIcon={
+                          <Trash2 className="h-3.5 w-3.5 text-[#A44A3F]" aria-hidden="true" />
+                        }
+                        onClick={() => handleDelete(item)}
+                        aria-label={`Delete review from ${item.guestName}`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         Delete
                       </Button>
-                    )}
+                    ) : null}
                   </div>
                 </div>
-
-                <p className="rounded-md bg-[#F5EFE6] p-3 text-sm leading-relaxed text-[#2A2A2A]">
-                  {review.comment}
-                </p>
-
-                {review.moderatorNotes && (
-                  <p className="rounded-md border border-[#D5C8B6] bg-[#FAF6F0] p-2.5 text-xs text-[#4A3728]">
-                    <span className="font-semibold">Moderator notes: </span>
-                    {review.moderatorNotes}
-                  </p>
-                )}
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
-
-      <Pagination
-        currentPage={meta.page}
-        totalPages={meta.totalPages}
-        onPageChange={setPage}
-      />
+              </div>
+            ))
+          )}
+        </CardContent>
+      </Card>
 
       <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={
-          activeReview
-            ? `Moderate Review: ${activeReview.guestName}`
-            : "Moderate Review"
+        open={Boolean(noteModalItem)}
+        onClose={() => setNoteModalItem(null)}
+        title="Private Moderation Notes"
+        description={
+          noteModalItem
+            ? `Internal note for review by ${noteModalItem.guestName}`
+            : undefined
         }
       >
-        <form onSubmit={handleSaveModeration} className="space-y-4">
-          <Select
-            label="Moderation Status"
-            value={modStatus}
-            onChange={(e) => setModStatus(e.target.value as ModerationStatus)}
-            options={[
-              { value: "PENDING", label: "Pending" },
-              { value: "APPROVED", label: "Approved" },
-              { value: "REJECTED", label: "Rejected" },
-            ]}
-          />
-
-          <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#2A2A2A] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={modFeatured}
-              onChange={(e) => setModFeatured(e.target.checked)}
-              className="h-4 w-4 accent-[#A44A3F]"
-            />
-            Feature this review on homepage
-          </label>
-
+        <form onSubmit={handleSaveNotes} className="space-y-4">
           <Textarea
-            label="Internal Moderator Notes (never shown publicly)"
-            rows={3}
-            value={modNotes}
-            onChange={(e) => setModNotes(e.target.value)}
+            label="Moderation Note"
+            rows={4}
+            value={noteDraft}
+            onChange={(e) => setNoteDraft(e.target.value)}
+            hint="Never exposed on public review listings."
           />
-
-          <div className="flex justify-end gap-2 border-t border-[#E6DDD0] pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setModalOpen(false)}
-            >
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" onClick={() => setNoteModalItem(null)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" isLoading={saving}>
-              Save Moderation
+            <Button type="submit" variant="primary" loading={Boolean(busyId)}>
+              Save Note
             </Button>
           </div>
         </form>

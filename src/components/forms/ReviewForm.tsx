@@ -1,102 +1,66 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, ShieldCheck, Star } from "lucide-react";
-import {
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  FormErrorSummary,
-  Input,
-  Select,
-  Textarea,
-  useToast,
-} from "@/components/ui";
-import { type FieldErrorItem, parseApiErrorResponse } from "./form-utils";
+import { AlertCircle, CheckCircle2, Clock, Star } from "lucide-react";
+import { Button, Input, Select, Textarea, useToast } from "@/components/ui";
+import { parseApiError } from "@/components/forms/form-utils";
 
-const VISIT_CONTEXT_OPTIONS = [
-  { value: "", label: "Optional — Select your visit type" },
+const VISIT_CONTEXTS = [
+  { value: "", label: "Select visit type (optional)" },
   { value: "Family Dining", label: "Family Dining" },
   { value: "Signature Biryani", label: "Signature Biryani" },
-  { value: "AC Dining", label: "AC Dining" },
   { value: "Cottage Dining", label: "Cottage Dining" },
-  { value: "Garden and Lawn", label: "Garden & Lawn" },
-  { value: "Room Stay", label: "AC Room Stay" },
+  { value: "Garden & Lawn", label: "Garden & Lawn" },
+  { value: "Family AC Stay", label: "Family AC Stay" },
   { value: "Bar & Social Space", label: "Bar & Social Space" },
-  { value: "Celebration / Gathering", label: "Celebration / Group Gathering" },
+  { value: "Celebration / Gathering", label: "Celebration / Gathering" },
 ];
 
 export function ReviewForm() {
-  const { showToast } = useToast();
-  const summaryRef = React.useRef<HTMLDivElement>(null);
-
+  const { pushToast } = useToast();
   const [guestName, setGuestName] = React.useState("");
   const [guestLocation, setGuestLocation] = React.useState("");
   const [visitContext, setVisitContext] = React.useState("");
-  const [rating, setRating] = React.useState<number | null>(null);
+  const [rating, setRating] = React.useState<number>(5);
+  const [title, setTitle] = React.useState("");
   const [comment, setComment] = React.useState("");
 
+  const [submitting, setSubmitting] = React.useState(false);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string>>({});
-  const [formErrors, setFormErrors] = React.useState<FieldErrorItem[]>([]);
-  const [isSubmitting, setIsSubmitting] = React.useState(false);
-  const [submitted, setSubmitted] = React.useState(false);
+  const [bannerError, setBannerError] = React.useState<{
+    status: number;
+    message: string;
+  } | null>(null);
+  const [submittedOk, setSubmittedOk] = React.useState(false);
 
-  function focusErrorSummary() {
-    window.setTimeout(() => {
-      summaryRef.current?.focus();
-    }, 20);
-  }
-
-  function validateForm(): {
-    valid: boolean;
-    nextFieldErrors: Record<string, string>;
-    nextSummary: FieldErrorItem[];
-  } {
-    const nextFieldErrors: Record<string, string> = {};
-    const nextSummary: FieldErrorItem[] = [];
-
+  function validateClient(): Record<string, string> {
+    const errors: Record<string, string> = {};
     if (guestName.trim().length < 2) {
-      const msg = "Your name must be at least 2 characters.";
-      nextFieldErrors.guestName = msg;
-      nextSummary.push({ field: "rev-guestName", message: msg });
+      errors.guestName = "Please enter your name (at least 2 characters).";
     }
-
-    const cleanedComment = comment.trim();
-    if (cleanedComment.length < 10) {
-      const msg = "Review comment must be at least 10 characters.";
-      nextFieldErrors.comment = msg;
-      nextSummary.push({ field: "rev-comment", message: msg });
-    } else if (cleanedComment.length > 1500) {
-      const msg = "Review comment cannot exceed 1500 characters.";
-      nextFieldErrors.comment = msg;
-      nextSummary.push({ field: "rev-comment", message: msg });
+    if (rating < 1 || rating > 5) {
+      errors.rating = "Please select a rating between 1 and 5 stars.";
     }
-
-    return {
-      valid: nextSummary.length === 0,
-      nextFieldErrors,
-      nextSummary,
-    };
+    if (comment.trim().length < 10) {
+      errors.comment = "Please share a few words about your visit (at least 10 characters).";
+    }
+    return errors;
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setFieldErrors({});
-    setFormErrors([]);
+    setBannerError(null);
+    setSubmittedOk(false);
 
-    const check = validateForm();
-    if (!check.valid) {
-      setFieldErrors(check.nextFieldErrors);
-      setFormErrors(check.nextSummary);
-      focusErrorSummary();
+    const clientErrors = validateClient();
+    if (Object.keys(clientErrors).length > 0) {
+      setFieldErrors(clientErrors);
       return;
     }
 
-    setIsSubmitting(true);
+    setFieldErrors({});
+    setSubmitting(true);
+
     try {
       const response = await fetch("/api/testimonials", {
         method: "POST",
@@ -105,225 +69,200 @@ export function ReviewForm() {
           guestName: guestName.trim(),
           guestLocation: guestLocation.trim() || null,
           visitContext: visitContext.trim() || null,
-          rating: rating ?? null,
+          rating,
+          title: title.trim() || null,
           comment: comment.trim(),
         }),
       });
 
-      const json = (await response.json().catch(() => null)) as {
-        ok?: boolean;
-      } | null;
+      const payload = await response.json().catch(() => null);
 
-      if (!response.ok || !json?.ok) {
-        const parsedErr = parseApiErrorResponse(
-          json,
-          "Unable to submit your review right now."
+      if (!response.ok || !payload?.success) {
+        const parsed = parseApiError(
+          response.status,
+          payload,
+          "Could not submit your review."
         );
-
-        const mappedFields: Record<string, string> = {};
-        const summaryList: FieldErrorItem[] = [];
-        const fieldIdMap: Record<string, string> = {
-          guestName: "rev-guestName",
-          guestLocation: "rev-guestLocation",
-          visitContext: "rev-visitContext",
-          comment: "rev-comment",
-        };
-
-        for (const [key, msg] of Object.entries(parsedErr.fieldErrors)) {
-          mappedFields[key] = msg;
-          summaryList.push({ field: fieldIdMap[key], message: msg });
-        }
-
-        if (summaryList.length === 0) {
-          summaryList.push({ message: parsedErr.message });
-        }
-
-        setFieldErrors(mappedFields);
-        setFormErrors(summaryList);
-        focusErrorSummary();
-        showToast({
-          variant: "error",
-          title: "Review could not be submitted",
-          description: parsedErr.message,
+        setFieldErrors(parsed.fieldErrors);
+        setBannerError({ status: parsed.status, message: parsed.message });
+        pushToast({
+          tone: "error",
+          title:
+            parsed.status === 429
+              ? "Submission limit reached"
+              : "Review could not be submitted",
+          description: parsed.message,
         });
         return;
       }
 
-      setSubmitted(true);
-      setGuestName("");
-      setGuestLocation("");
-      setVisitContext("");
-      setRating(null);
+      setSubmittedOk(true);
+      setTitle("");
       setComment("");
-      showToast({
-        variant: "success",
-        title: "Review submitted for moderation",
+      pushToast({
+        tone: "success",
+        title: "Thank you for your review",
         description:
-          "Thank you! Relax staff will review your feedback before publishing.",
+          "Your feedback has been received and will appear once reviewed by our moderation team.",
       });
     } catch {
-      const msg = "Network error while submitting your review. Please try again.";
-      setFormErrors([{ message: msg }]);
-      focusErrorSummary();
-      showToast({
-        variant: "error",
-        title: "Connection issue",
-        description: msg,
+      setBannerError({
+        status: 0,
+        message: "Network error while submitting your review. Please try again.",
       });
     } finally {
-      setIsSubmitting(false);
+      setSubmitting(false);
     }
   }
 
-  if (submitted) {
-    return (
-      <Card elevated className="border-[#7B8B6F]">
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5 text-[#4B5941]">
-              <CheckCircle2 className="h-6 w-6 shrink-0" aria-hidden="true" />
-              <CardTitle className="text-2xl">
-                Thank you for sharing your experience
-              </CardTitle>
-            </div>
-            <Badge variant="pending">Pending Moderation</Badge>
-          </div>
-          <CardDescription>
-            Your review has been received. All guest submissions are reviewed by Relax
-            staff before appearing publicly on this page.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setSubmitted(false)}
-          >
-            Write Another Review
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  }
-
   return (
-    <Card elevated>
-      <CardHeader>
-        <CardTitle className="text-2xl">Share Your Visit Experience</CardTitle>
-        <CardDescription>
-          Visited Relax in Tehatta for a meal, gathering, or stay? Share genuine
-          feedback with future guests.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <form onSubmit={handleSubmit} noValidate className="space-y-5">
-          <FormErrorSummary errors={formErrors} summaryRef={summaryRef} />
-
-          <div className="grid gap-5 sm:grid-cols-2">
-            <Input
-              id="rev-guestName"
-              label="Your Name"
-              required
-              autoComplete="name"
-              placeholder="e.g., Rituparna Das"
-              value={guestName}
-              onChange={(e) => setGuestName(e.target.value)}
-              error={fieldErrors.guestName}
+    <form onSubmit={handleSubmit} noValidate className="space-y-5">
+      {submittedOk ? (
+        <div
+          role="status"
+          className="rounded-xl border border-[#7B8B6F] bg-[#7B8B6F]/14 p-4 text-sm text-[#2A2A2A]"
+        >
+          <div className="flex items-start gap-3">
+            <CheckCircle2
+              className="mt-0.5 h-5 w-5 shrink-0 text-[#4A3728]"
+              aria-hidden="true"
             />
-
-            <Input
-              id="rev-guestLocation"
-              label="Town or City (Optional)"
-              placeholder="e.g., Tehatta, Krishnanagar"
-              value={guestLocation}
-              onChange={(e) => setGuestLocation(e.target.value)}
-              error={fieldErrors.guestLocation}
-            />
-
-            <Select
-              id="rev-visitContext"
-              label="Experience / Visit Context (Optional)"
-              value={visitContext}
-              onChange={(e) => setVisitContext(e.target.value)}
-              options={VISIT_CONTEXT_OPTIONS}
-              error={fieldErrors.visitContext}
-              wrapperClassName="sm:col-span-2"
-            />
-          </div>
-
-          <fieldset className="space-y-2">
-            <legend className="text-sm font-medium text-[#4A3728]">
-              Overall Rating (Optional)
-            </legend>
-            <div className="flex flex-wrap items-center gap-2">
-              {[1, 2, 3, 4, 5].map((value) => {
-                const selected = rating !== null && value <= rating;
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-label={`Rate ${value} out of 5 stars`}
-                    aria-pressed={rating === value}
-                    onClick={() => setRating(rating === value ? null : value)}
-                    className={[
-                      "inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md border transition-colors cursor-pointer",
-                      selected
-                        ? "border-[#A44A3F] bg-[#F8EAE8] text-[#A44A3F]"
-                        : "border-[#D5C8B6] bg-[#FAF6F0] text-[#5C534B] hover:border-[#4A3728]",
-                    ].join(" ")}
-                  >
-                    <Star
-                      className={`h-5 w-5 ${selected ? "fill-[#A44A3F]" : ""}`}
-                      aria-hidden="true"
-                    />
-                  </button>
-                );
-              })}
-              {rating !== null && (
-                <button
-                  type="button"
-                  onClick={() => setRating(null)}
-                  className="ml-1 min-h-[44px] px-2.5 text-xs font-medium text-[#5C534B] underline underline-offset-2 hover:text-[#4A3728] cursor-pointer"
-                >
-                  Clear rating
-                </button>
-              )}
+            <div className="space-y-1">
+              <p className="font-semibold text-[#4A3728]">
+                Review submitted — pending moderation
+              </p>
+              <p className="text-xs leading-relaxed text-[#2A2A2A]/85">
+                Thank you for sharing your experience at Relax. Every guest
+                submission enters moderation review by our hospitality team
+                before being published on this page.
+              </p>
             </div>
-          </fieldset>
+          </div>
+        </div>
+      ) : null}
 
-          <Textarea
-            id="rev-comment"
-            label="Your Review"
-            required
-            rows={4}
-            placeholder="Tell us what stood out about the food, seating, ambience, or hospitality."
-            helperText={`${comment.trim().length} / 1500 characters (minimum 10)`}
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            error={fieldErrors.comment}
-          />
-
-          <div className="flex items-start gap-2.5 rounded-md border border-[#D5C8B6] bg-[#F5EFE6] px-4 py-3 text-xs text-[#4A3728]">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#4B5941]" aria-hidden="true" />
-            <p>
-              All submitted reviews are moderated by Relax staff before publication so
-              guest testimonials remain authentic and helpful.
+      {bannerError ? (
+        <div
+          role="alert"
+          className="rounded-xl border border-[#A44A3F] bg-[#A44A3F]/10 p-4 text-sm text-[#2A2A2A]"
+        >
+          <div className="flex items-start gap-3">
+            {bannerError.status === 429 ? (
+              <Clock className="mt-0.5 h-5 w-5 shrink-0 text-[#A44A3F]" aria-hidden="true" />
+            ) : (
+              <AlertCircle
+                className="mt-0.5 h-5 w-5 shrink-0 text-[#A44A3F]"
+                aria-hidden="true"
+              />
+            )}
+            <p className="text-xs leading-relaxed text-[#2A2A2A]/90">
+              {bannerError.message}
             </p>
           </div>
+        </div>
+      ) : null}
 
-          <div className="flex justify-end border-t border-[#E6DDD0] pt-4">
-            <Button
-              type="submit"
-              variant="primary"
-              size="lg"
-              isLoading={isSubmitting}
-              loadingText="Submitting review..."
-            >
-              Submit Review
-            </Button>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Input
+          label="Your Name"
+          name="guestName"
+          required
+          placeholder="Name to display with your review"
+          value={guestName}
+          onChange={(e) => setGuestName(e.target.value)}
+          error={fieldErrors.guestName}
+        />
+        <Input
+          label="City / Locality (Optional)"
+          name="guestLocation"
+          placeholder="e.g., Tehatta, Krishnanagar, Kolkata"
+          value={guestLocation}
+          onChange={(e) => setGuestLocation(e.target.value)}
+          error={fieldErrors.guestLocation}
+        />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Select
+          label="Experience / Visit Context"
+          name="visitContext"
+          value={visitContext}
+          onChange={(e) => setVisitContext(e.target.value)}
+          options={VISIT_CONTEXTS}
+        />
+
+        <fieldset className="space-y-1.5">
+          <legend className="block text-sm font-medium text-[#4A3728]">
+            Overall Rating <span className="text-[#A44A3F]">*</span>
+          </legend>
+          <div
+            role="radiogroup"
+            aria-label="Overall rating out of 5 stars"
+            className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[#4A3728]/25 bg-[#FAF6F0] px-3 py-1.5"
+          >
+            {[1, 2, 3, 4, 5].map((value) => {
+              const selected = value <= rating;
+              return (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={rating === value}
+                  aria-label={`${value} star${value === 1 ? "" : "s"}`}
+                  onClick={() => setRating(value)}
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-md transition-colors hover:bg-[#4A3728]/8 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#A44A3F]"
+                >
+                  <Star
+                    className={`h-5 w-5 ${
+                      selected
+                        ? "fill-[#A44A3F] text-[#A44A3F]"
+                        : "text-[#4A3728]/30"
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+              );
+            })}
+            <span className="ml-2 text-xs font-medium text-[#4A3728]">
+              {rating} / 5
+            </span>
           </div>
-        </form>
-      </CardContent>
-    </Card>
+          {fieldErrors.rating ? (
+            <p role="alert" className="text-xs font-medium text-[#A44A3F]">
+              {fieldErrors.rating}
+            </p>
+          ) : null}
+        </fieldset>
+      </div>
+
+      <Input
+        label="Headline (Optional)"
+        name="title"
+        placeholder="Summarize your visit in a few words"
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        error={fieldErrors.title}
+      />
+
+      <Textarea
+        label="Your Feedback"
+        name="comment"
+        required
+        rows={4}
+        placeholder="Tell future guests about the food, dining space, hospitality, or your stay..."
+        value={comment}
+        onChange={(e) => setComment(e.target.value)}
+        error={fieldErrors.comment}
+      />
+
+      <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-xs leading-relaxed text-[#2A2A2A]/70">
+          Submitted reviews remain pending moderation before appearing publicly.
+        </p>
+        <Button type="submit" loading={submitting} size="lg">
+          {submitting ? "Submitting Review..." : "Submit Review"}
+        </Button>
+      </div>
+    </form>
   );
 }

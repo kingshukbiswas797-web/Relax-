@@ -4,299 +4,398 @@ import * as React from "react";
 import {
   BedDouble,
   CalendarClock,
-  HardDrive,
   Image as ImageIcon,
   Mail,
   MessageSquareHeart,
-  RefreshCw,
-  Utensils,
+  Sparkles,
   UtensilsCrossed,
 } from "lucide-react";
+import type { EnquiryStatus } from "@prisma/client";
+import type {
+  AdminBookingEnquiryRow,
+  AdminContactMessageRow,
+  AdminMetrics,
+  AdminSessionUser,
+  AdminTabKey,
+  AdminTableReservationRow,
+} from "@/components/admin/AdminTypes";
 import {
   Badge,
   Button,
   Card,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
-  ErrorState,
-  Skeleton,
 } from "@/components/ui";
-import { AdminApiError, adminFetch } from "./adminApi";
-import type { AdminOverviewData, AdminRole, AdminTabKey } from "./AdminTypes";
 
 export interface OverviewPanelProps {
-  role: AdminRole;
+  currentUser: AdminSessionUser;
+  metrics: AdminMetrics;
+  bookingEnquiries: AdminBookingEnquiryRow[];
+  tableReservations: AdminTableReservationRow[];
+  contactMessages: AdminContactMessageRow[];
   onNavigateTab: (tab: AdminTabKey) => void;
-  onOverviewLoaded?: (data: AdminOverviewData) => void;
+}
+
+function getEnquiryBadgeVariant(status: EnquiryStatus) {
+  switch (status) {
+    case "PENDING":
+      return "rust" as const;
+    case "CONTACTED":
+      return "mocha" as const;
+    case "RESOLVED":
+      return "sage" as const;
+    case "ARCHIVED":
+      return "oat" as const;
+  }
 }
 
 export function OverviewPanel({
-  role,
+  currentUser,
+  metrics,
+  bookingEnquiries,
+  tableReservations,
+  contactMessages,
   onNavigateTab,
-  onOverviewLoaded,
 }: OverviewPanelProps) {
-  const [data, setData] = React.useState<AdminOverviewData | null>(null);
-  const [loading, setLoading] = React.useState(true);
-  const [error, setError] = React.useState<string | null>(null);
-
-  const loadOverview = React.useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const res = await adminFetch<AdminOverviewData>("/api/admin");
-      setData(res.data);
-      onOverviewLoaded?.(res.data);
-    } catch (err) {
-      setError(
-        err instanceof AdminApiError
-          ? err.message
-          : "Failed to load dashboard overview."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [onOverviewLoaded]);
-
-  React.useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const res = await adminFetch<AdminOverviewData>("/api/admin");
-        if (!active) return;
-        setData(res.data);
-        setError(null);
-        onOverviewLoaded?.(res.data);
-      } catch (err) {
-        if (!active) return;
-        setError(
-          err instanceof AdminApiError
-            ? err.message
-            : "Failed to load dashboard overview."
-        );
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [onOverviewLoaded]);
-
-  if (loading && !data) {
-    return (
-      <div className="space-y-6">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-32 w-full rounded-lg" />
-          ))}
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <Skeleton key={i} className="h-28 w-full rounded-lg" />
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  if (error && !data) {
-    return (
-      <ErrorState
-        description={error}
-        action={
-          <Button variant="outline" onClick={() => void loadOverview()}>
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Retry
-          </Button>
-        }
-      />
-    );
-  }
-
-  if (!data) return null;
-
-  const pendingCards: Array<{
-    title: string;
-    count: number;
-    description: string;
-    tab: AdminTabKey;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    {
-      title: "Pending Room Enquiries",
-      count: data.counts.pendingRoomEnquiries,
-      description: "Awaiting staff confirmation & date check",
-      tab: "enquiries",
-      icon: BedDouble,
-    },
-    {
-      title: "Pending Table Reservations",
-      count: data.counts.pendingTableReservations,
-      description: "Dining table requests to confirm",
-      tab: "enquiries",
-      icon: CalendarClock,
-    },
-    {
-      title: "Pending Guest Reviews",
-      count: data.counts.pendingTestimonials,
-      description: "Testimonials awaiting moderation",
-      tab: "reviews",
-      icon: MessageSquareHeart,
-    },
-    {
-      title: "Pending Contact Messages",
-      count: data.counts.pendingContactMessages,
-      description: "Guest messages needing reply",
-      tab: "enquiries",
-      icon: Mail,
-    },
-  ];
-
-  const catalogCards: Array<{
-    title: string;
-    count: number;
-    tab: AdminTabKey;
-    icon: React.ComponentType<{ className?: string }>;
-  }> = [
-    {
-      title: "Menu Items",
-      count: data.counts.totalMenuItems,
-      tab: "menu",
-      icon: UtensilsCrossed,
-    },
-    {
-      title: "AC Rooms",
-      count: data.counts.totalRooms,
-      tab: "rooms",
-      icon: BedDouble,
-    },
-    {
-      title: "Dining Areas",
-      count: data.counts.totalDiningAreas,
-      tab: "dining",
-      icon: Utensils,
-    },
-    {
-      title: "Gallery Photos",
-      count: data.counts.totalGalleryImages,
-      tab: "gallery",
-      icon: ImageIcon,
-    },
-  ];
+  const recentBookings = bookingEnquiries.slice(0, 5);
+  const recentReservations = tableReservations.slice(0, 5);
+  const recentContacts = contactMessages.slice(0, 5);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-2xl font-bold text-[#4A3728]">
-            Operations Overview
-          </h2>
-          <p className="text-sm text-[#5C534B]">
-            Live hospitality queues, catalog totals, and media storage status.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant={data.storageMode === "cloudinary" ? "sage" : "default"}>
-            <HardDrive className="h-3.5 w-3.5" aria-hidden="true" />
-            Storage: {data.storageMode === "cloudinary" ? "Cloudinary CDN" : "Local Disk"}
-          </Badge>
-          <Badge variant={role === "ADMIN" ? "mocha" : "outline"}>
-            Role: {role}
-          </Badge>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => void loadOverview()}
-            isLoading={loading}
-          >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Refresh
-          </Button>
+      <div className="rounded-2xl border border-[#4A3728]/15 bg-[#FAF6F0] p-5 sm:p-6">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-xs font-semibold tracking-[0.16em] text-[#A44A3F] uppercase">
+              Operations Overview
+            </p>
+            <h2 className="mt-1 font-serif text-2xl font-semibold text-[#4A3728] sm:text-3xl">
+              Welcome, {currentUser.name}
+            </h2>
+            <p className="mt-1 text-sm text-[#2A2A2A]/80">
+              All room and table requests start as{" "}
+              <strong className="font-semibold text-[#4A3728]">PENDING</strong>{" "}
+              and are never auto-confirmed—coordinate directly with guests before
+              marking enquiries contacted or resolved.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => onNavigateTab("enquiries")}
+            >
+              Review Enquiries
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onNavigateTab("reviews")}
+            >
+              Moderate Reviews
+            </Button>
+          </div>
         </div>
       </div>
 
-      <section aria-labelledby="pending-queues-heading" className="space-y-3">
-        <h3
-          id="pending-queues-heading"
-          className="font-serif text-xl font-semibold text-[#4A3728]"
+      {/* Pending Action Counters */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Card tone="warm" className="flex flex-col justify-between">
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold tracking-wider text-[#4A3728]/70 uppercase">
+                Pending Room Enquiries
+              </span>
+              <BedDouble className="h-4 w-4 text-[#A44A3F]" aria-hidden="true" />
+            </div>
+            <CardTitle className="mt-2 text-3xl text-[#4A3728]">
+              {metrics.pendingRoomEnquiries}
+            </CardTitle>
+            <CardDescription>
+              {metrics.totalRoomEnquiries} total room requests
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="px-0 text-[#A44A3F]"
+              onClick={() => onNavigateTab("enquiries")}
+            >
+              Manage room requests →
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card tone="warm" className="flex flex-col justify-between">
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold tracking-wider text-[#4A3728]/70 uppercase">
+                Pending Table Requests
+              </span>
+              <CalendarClock className="h-4 w-4 text-[#A44A3F]" aria-hidden="true" />
+            </div>
+            <CardTitle className="mt-2 text-3xl text-[#4A3728]">
+              {metrics.pendingTableReservations}
+            </CardTitle>
+            <CardDescription>
+              {metrics.totalTableReservations} total dining enquiries
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="px-0 text-[#A44A3F]"
+              onClick={() => onNavigateTab("enquiries")}
+            >
+              Manage table requests →
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card tone="warm" className="flex flex-col justify-between">
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold tracking-wider text-[#4A3728]/70 uppercase">
+                Reviews Awaiting Moderation
+              </span>
+              <MessageSquareHeart
+                className="h-4 w-4 text-[#A44A3F]"
+                aria-hidden="true"
+              />
+            </div>
+            <CardTitle className="mt-2 text-3xl text-[#4A3728]">
+              {metrics.pendingTestimonials}
+            </CardTitle>
+            <CardDescription>
+              {metrics.totalApprovedTestimonials} published guest reviews
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="px-0 text-[#A44A3F]"
+              onClick={() => onNavigateTab("reviews")}
+            >
+              Moderate reviews →
+            </Button>
+          </CardContent>
+        </Card>
+
+        <Card tone="warm" className="flex flex-col justify-between">
+          <CardHeader className="pb-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold tracking-wider text-[#4A3728]/70 uppercase">
+                Pending Contact Messages
+              </span>
+              <Mail className="h-4 w-4 text-[#A44A3F]" aria-hidden="true" />
+            </div>
+            <CardTitle className="mt-2 text-3xl text-[#4A3728]">
+              {metrics.pendingContactMessages}
+            </CardTitle>
+            <CardDescription>Direct enquiries from Contact page</CardDescription>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <Button
+              variant="ghost"
+              size="sm"
+              className="px-0 text-[#A44A3F]"
+              onClick={() => onNavigateTab("enquiries")}
+            >
+              Open inbox →
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Catalog Summary */}
+      <div className="grid gap-4 sm:grid-cols-3 lg:grid-cols-6">
+        <button
+          type="button"
+          onClick={() => onNavigateTab("menu")}
+          className="rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4 text-left transition-colors hover:border-[#A44A3F]/50"
         >
-          Pending Action Queues
-        </h3>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {pendingCards.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Card key={item.title} elevated className="flex flex-col justify-between">
-                <CardHeader className="pb-2">
+          <UtensilsCrossed className="h-4 w-4 text-[#4A3728]/75" aria-hidden="true" />
+          <p className="mt-2 font-serif text-2xl font-semibold text-[#4A3728]">
+            {metrics.categoriesCount}
+          </p>
+          <p className="text-xs text-[#2A2A2A]/75">Menu Categories</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab("menu")}
+          className="rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4 text-left transition-colors hover:border-[#A44A3F]/50"
+        >
+          <UtensilsCrossed className="h-4 w-4 text-[#A44A3F]" aria-hidden="true" />
+          <p className="mt-2 font-serif text-2xl font-semibold text-[#4A3728]">
+            {metrics.menuItemsCount}
+          </p>
+          <p className="text-xs text-[#2A2A2A]/75">Menu Dishes</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab("dining")}
+          className="rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4 text-left transition-colors hover:border-[#A44A3F]/50"
+        >
+          <Sparkles className="h-4 w-4 text-[#7B8B6F]" aria-hidden="true" />
+          <p className="mt-2 font-serif text-2xl font-semibold text-[#4A3728]">
+            {metrics.diningAreasCount}
+          </p>
+          <p className="text-xs text-[#2A2A2A]/75">Dining &amp; Lounge Spaces</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab("rooms")}
+          className="rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4 text-left transition-colors hover:border-[#A44A3F]/50"
+        >
+          <BedDouble className="h-4 w-4 text-[#4A3728]" aria-hidden="true" />
+          <p className="mt-2 font-serif text-2xl font-semibold text-[#4A3728]">
+            {metrics.roomsCount}
+          </p>
+          <p className="text-xs text-[#2A2A2A]/75">Room Categories</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab("gallery")}
+          className="rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4 text-left transition-colors hover:border-[#A44A3F]/50"
+        >
+          <ImageIcon className="h-4 w-4 text-[#4A3728]" aria-hidden="true" />
+          <p className="mt-2 font-serif text-2xl font-semibold text-[#4A3728]">
+            {metrics.galleryImagesCount}
+          </p>
+          <p className="text-xs text-[#2A2A2A]/75">Gallery Assets</p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigateTab("promotions")}
+          className="rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4 text-left transition-colors hover:border-[#A44A3F]/50"
+        >
+          <Sparkles className="h-4 w-4 text-[#A44A3F]" aria-hidden="true" />
+          <p className="mt-2 font-serif text-2xl font-semibold text-[#4A3728]">
+            {metrics.activePromotionsCount}
+          </p>
+          <p className="text-xs text-[#2A2A2A]/75">Active Promotions</p>
+        </button>
+      </div>
+
+      {/* Recent Activity Feeds */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card tone="warm">
+          <CardHeader>
+            <CardTitle className="text-xl text-[#4A3728]">
+              Recent Room Enquiries
+            </CardTitle>
+            <CardDescription>Latest stay requests</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {recentBookings.length === 0 ? (
+              <p className="text-sm text-[#2A2A2A]/70">No room enquiries yet.</p>
+            ) : (
+              recentBookings.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-[#4A3728]/10 bg-[#F5EFE6]/70 p-3"
+                >
                   <div className="flex items-start justify-between gap-2">
-                    <CardTitle className="text-base font-semibold text-[#4A3728]">
-                      {item.title}
-                    </CardTitle>
-                    <Icon className="h-5 w-5 shrink-0 text-[#A44A3F]" aria-hidden="true" />
-                  </div>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-serif text-4xl font-bold text-[#4A3728]">
-                      {item.count}
-                    </span>
-                    <Badge variant={item.count > 0 ? "pending" : "sage"}>
-                      {item.count > 0 ? "Needs review" : "All caught up"}
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-[#4A3728]">
+                        {item.guestName}
+                      </p>
+                      <p className="text-xs text-[#2A2A2A]/75">
+                        {item.enquiryReference} • {item.checkInDate} → {item.checkOutDate}
+                      </p>
+                    </div>
+                    <Badge variant={getEnquiryBadgeVariant(item.status)}>
+                      {item.status}
                     </Badge>
                   </div>
-                  <p className="text-xs text-[#5C534B]">{item.description}</p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => onNavigateTab(item.tab)}
-                    className="w-full"
-                  >
-                    Open Queue
-                  </Button>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      </section>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
 
-      <section aria-labelledby="catalog-summary-heading" className="space-y-3">
-        <h3
-          id="catalog-summary-heading"
-          className="font-serif text-xl font-semibold text-[#4A3728]"
-        >
-          Property &amp; Menu Catalog
-        </h3>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {catalogCards.map((item) => {
-            const Icon = item.icon;
-            return (
-              <Card key={item.title}>
-                <CardContent className="flex items-center justify-between gap-3 pt-5">
-                  <div className="space-y-1">
-                    <p className="text-sm font-medium text-[#5C534B]">{item.title}</p>
-                    <p className="font-serif text-3xl font-bold text-[#4A3728]">
-                      {item.count}
-                    </p>
+        <Card tone="warm">
+          <CardHeader>
+            <CardTitle className="text-xl text-[#4A3728]">
+              Recent Table Enquiries
+            </CardTitle>
+            <CardDescription>Latest dining table requests</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {recentReservations.length === 0 ? (
+              <p className="text-sm text-[#2A2A2A]/70">
+                No table reservation enquiries yet.
+              </p>
+            ) : (
+              recentReservations.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-[#4A3728]/10 bg-[#F5EFE6]/70 p-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-[#4A3728]">
+                        {item.guestName} ({item.partySize})
+                      </p>
+                      <p className="text-xs text-[#2A2A2A]/75">
+                        {item.reservationDate} • {item.preferredTimeSlot}
+                      </p>
+                    </div>
+                    <Badge variant={getEnquiryBadgeVariant(item.status)}>
+                      {item.status}
+                    </Badge>
                   </div>
-                  <div className="flex flex-col items-end gap-2">
-                    <Icon className="h-5 w-5 text-[#4A3728]" aria-hidden="true" />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => onNavigateTab(item.tab)}
-                    >
-                      Manage
-                    </Button>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+
+        <Card tone="warm">
+          <CardHeader>
+            <CardTitle className="text-xl text-[#4A3728]">
+              Recent Contact Messages
+            </CardTitle>
+            <CardDescription>Latest general guest messages</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {recentContacts.length === 0 ? (
+              <p className="text-sm text-[#2A2A2A]/70">No contact messages yet.</p>
+            ) : (
+              recentContacts.map((item) => (
+                <div
+                  key={item.id}
+                  className="rounded-lg border border-[#4A3728]/10 bg-[#F5EFE6]/70 p-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-[#4A3728]">
+                        {item.senderName}
+                      </p>
+                      <p className="truncate text-xs text-[#2A2A2A]/75">
+                        {item.subject}
+                      </p>
+                    </div>
+                    <Badge variant={getEnquiryBadgeVariant(item.status)}>
+                      {item.status}
+                    </Badge>
                   </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
-      </section>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+      </div>
     </div>
   );
 }

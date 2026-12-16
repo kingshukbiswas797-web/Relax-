@@ -1,37 +1,40 @@
+import fs from "node:fs/promises";
 import { NextResponse } from "next/server";
-import { apiError, handleApiError } from "@/lib/api-response";
-import { readLocalUpload } from "@/lib/storage";
+import { handleRouteError, notFound } from "@/lib/api-response";
+import { resolveLocalUploadPath } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
-const SAFE_UPLOAD_KEY_REGEX = /^[a-f0-9-]+\.(jpg|jpeg|png|webp|avif)$/i;
+type RouteContext = {
+  params: Promise<{ key: string }>;
+};
 
-export async function GET(
-  _req: Request,
-  { params }: { params: Promise<{ key: string }> }
-) {
+export async function GET(_req: Request, context: RouteContext) {
   try {
-    const { key } = await params;
+    const { key } = await context.params;
+    const { filePath, contentType } = resolveLocalUploadPath(key);
 
-    if (!key || !SAFE_UPLOAD_KEY_REGEX.test(key) || key.includes("..")) {
-      return apiError("INVALID_UPLOAD_KEY", "Invalid upload key", 400);
+    let buffer: Buffer;
+    try {
+      buffer = await fs.readFile(filePath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === "ENOENT") {
+        return notFound("Uploaded image asset was not found");
+      }
+      throw err;
     }
 
-    const file = await readLocalUpload(key);
-    if (!file) {
-      return apiError("NOT_FOUND", "Uploaded image not found", 404);
-    }
-
-    return new NextResponse(new Uint8Array(file.buffer), {
+    return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
-        "Content-Type": file.mimeType,
-        "Content-Length": String(file.buffer.byteLength),
+        "Content-Type": contentType,
+        "Content-Length": String(buffer.byteLength),
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "public, max-age=31536000, immutable",
       },
     });
-  } catch (err) {
-    return handleApiError(err);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/uploads/[key]");
   }
 }

@@ -1,33 +1,34 @@
+import { AdminRole } from "@prisma/client";
 import { z } from "zod";
-import { sanitizedText } from "./common";
-
-export const ADMIN_ROLES = ["ADMIN", "STAFF"] as const;
-export const adminRoleSchema = z.enum(ADMIN_ROLES);
+import { emailSchema, sanitizedString } from "@/lib/validators/common";
 
 export const adminLoginSchema = z.object({
-  email: z.string().trim().toLowerCase().email("Valid email is required"),
+  email: emailSchema,
   password: z.string().min(1, "Password is required").max(200),
 });
 
-export const adminUserCreateSchema = z.object({
-  name: sanitizedText(2, 100, "Name"),
-  email: z.string().trim().toLowerCase().email("Valid email is required"),
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .max(200),
-  role: adminRoleSchema.default("STAFF"),
+export const adminPasswordSchema = z
+  .string()
+  .min(8, "Password must be at least 8 characters")
+  .max(128, "Password must be at most 128 characters");
+
+export const createAdminUserSchema = z.object({
+  name: sanitizedString({ min: 2, max: 100 }),
+  email: emailSchema,
+  password: adminPasswordSchema,
+  role: z.nativeEnum(AdminRole).default(AdminRole.STAFF),
   isActive: z.boolean().default(true),
 });
 
-export const adminUserUpdateSchema = z.object({
-  name: sanitizedText(2, 100, "Name").optional(),
-  email: z.string().trim().toLowerCase().email("Valid email is required").optional(),
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters")
-    .max(200)
-    .optional(),
-  role: adminRoleSchema.optional(),
-  isActive: z.boolean().optional(),
-});
+export const updateAdminUserSchema = z
+  .object({
+    name: sanitizedString({ min: 2, max: 100 }).optional(),
+    email: emailSchema.optional(),
+    password: adminPasswordSchema.optional(),
+    role: z.nativeEnum(AdminRole).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine(
+    (data) => Object.keys(data).length > 0,
+    "At least one field must be provided for update"
+  );

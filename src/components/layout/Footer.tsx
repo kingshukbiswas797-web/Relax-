@@ -1,210 +1,217 @@
-"use client";
-
-import * as React from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
 import { Clock, ExternalLink, Mail, MapPin, Phone } from "lucide-react";
-import { PUBLIC_NAV_LINKS } from "./Header";
-
-export interface FooterBusinessInfo {
-  name: string;
-  tagline: string;
-  addressLine: string;
-  locality: string;
-  district: string;
-  state: string;
-  country: string;
-  postalCode?: string | null;
-  phonePrimary?: string | null;
-  whatsappNumber?: string | null;
-  emailPublic?: string | null;
-  openingHoursSummary?: string | null;
-  googleMapsUrl?: string | null;
-}
-
-export interface FooterSocialLink {
-  id: string;
-  platform: string;
-  label: string;
-  url: string;
-}
+import type {
+  PublicBusinessInfo,
+  PublicSocialLink,
+} from "@/components/sections/public-types";
 
 export interface FooterProps {
-  businessInfo: FooterBusinessInfo;
-  socialLinks: FooterSocialLink[];
+  businessInfo: PublicBusinessInfo;
+  socialLinks: PublicSocialLink[];
 }
 
 export function Footer({ businessInfo, socialLinks }: FooterProps) {
-  const pathname = usePathname() || "/";
-
-  if (pathname.startsWith("/admin")) {
-    return null;
-  }
-
-  const locationString = [
+  const addressParts = [
     businessInfo.addressLine,
-    businessInfo.postalCode ? `PIN ${businessInfo.postalCode}` : null,
-  ]
-    .filter(Boolean)
-    .join(" — ");
+    businessInfo.locality,
+    businessInfo.district,
+    businessInfo.state,
+    businessInfo.country,
+  ].filter((part): part is string => Boolean(part && part.trim().length > 0));
+
+  const fullAddress =
+    addressParts.join(", ") +
+    (businessInfo.postalCode ? ` - ${businessInfo.postalCode}` : "");
+
+  const hasContactChannels = Boolean(
+    businessInfo.primaryPhone ||
+      businessInfo.whatsappNumber ||
+      businessInfo.publicEmail ||
+      businessInfo.googleMapsUrl
+  );
 
   return (
-    <footer className="border-t border-[#D5C8B6] bg-[#36271C] text-[#F5EFE6]">
+    <footer className="border-t border-[#4A3728]/20 bg-[#4A3728] text-[#F5EFE6]">
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
         <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-4">
-          <div className="space-y-4 lg:col-span-1">
-            <Link
-              href="/"
-              className="inline-block font-serif text-3xl font-bold tracking-tight text-[#FAF6F0] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4B483]"
-            >
-              {businessInfo.name}
-            </Link>
-            <p className="text-sm leading-relaxed text-[#E6DDD0]">
-              {businessInfo.tagline}
-            </p>
-            <p className="text-xs text-[#D5C8B6]">
-              {businessInfo.locality}, {businessInfo.district}, {businessInfo.state}
-            </p>
-          </div>
-
-          <div>
-            <h2 className="font-serif text-lg font-semibold text-[#FAF6F0]">
-              Explore Relax
-            </h2>
-            <ul className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-              {PUBLIC_NAV_LINKS.map((item) => (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    className="inline-flex min-h-[36px] items-center text-[#E6DDD0] transition-colors hover:text-[#FAF6F0] hover:underline underline-offset-4"
-                  >
-                    {item.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </div>
-
-          <div>
-            <h2 className="font-serif text-lg font-semibold text-[#FAF6F0]">
-              Location &amp; Hours
-            </h2>
-            <ul className="mt-4 space-y-3 text-sm text-[#E6DDD0]">
-              <li className="flex items-start gap-2.5">
-                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#D4B483]" aria-hidden="true" />
-                <span>{locationString}</span>
-              </li>
-              <li className="flex items-start gap-2.5">
-                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#D4B483]" aria-hidden="true" />
-                <span>
-                  {businessInfo.openingHoursSummary ||
-                    "Hours to be confirmed in CMS"}
-                </span>
-              </li>
-              {businessInfo.phonePrimary ? (
-                <li className="flex items-start gap-2.5">
-                  <Phone className="mt-0.5 h-4 w-4 shrink-0 text-[#D4B483]" aria-hidden="true" />
-                  <a
-                    href={`tel:${businessInfo.phonePrimary.replace(/\s+/g, "")}`}
-                    className="hover:text-[#FAF6F0] hover:underline underline-offset-4"
-                  >
-                    {businessInfo.phonePrimary}
-                  </a>
-                </li>
-              ) : (
-                <li className="flex items-start gap-2.5 text-[#D5C8B6]">
-                  <Phone className="mt-0.5 h-4 w-4 shrink-0 text-[#D4B483]" aria-hidden="true" />
-                  <span>Direct phone to be configured in CMS</span>
-                </li>
-              )}
-              {businessInfo.emailPublic && (
-                <li className="flex items-start gap-2.5">
-                  <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#D4B483]" aria-hidden="true" />
-                  <a
-                    href={`mailto:${businessInfo.emailPublic}`}
-                    className="hover:text-[#FAF6F0] hover:underline underline-offset-4"
-                  >
-                    {businessInfo.emailPublic}
-                  </a>
-                </li>
-              )}
-            </ul>
-          </div>
-
           <div className="space-y-4">
-            <h2 className="font-serif text-lg font-semibold text-[#FAF6F0]">
-              Visit &amp; Enquiries
+            <div>
+              <p className="font-serif text-3xl font-semibold tracking-tight text-[#F5EFE6]">
+                {businessInfo.businessName}
+              </p>
+              {businessInfo.tagline ? (
+                <p className="mt-1 text-xs text-[#F5EFE6]/75">
+                  {businessInfo.tagline}
+                </p>
+              ) : null}
+            </div>
+            <p className="text-sm leading-relaxed text-[#F5EFE6]/85">
+              {businessInfo.shortIntro ||
+                "Multi-cuisine dining, private cottages, open garden lawn, social lounge, and family AC accommodation in Tehatta, West Bengal."}
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            <h2 className="font-serif text-lg font-semibold text-[#F5EFE6]">
+              Explore
             </h2>
-            <div className="flex flex-col gap-2.5">
-              <Link
-                href="/dining#reserve-table"
-                className="inline-flex min-h-[44px] items-center justify-center rounded-md bg-[#A44A3F] px-4 py-2 text-sm font-medium text-[#FAF6F0] transition-colors hover:bg-[#8B3D33]"
-              >
-                Table Reservation Enquiry
-              </Link>
-              <Link
-                href="/rooms#room-enquiry"
-                className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-[#D5C8B6]/50 px-4 py-2 text-sm font-medium text-[#FAF6F0] transition-colors hover:border-[#FAF6F0] hover:bg-[#4A3728]"
-              >
-                Room Stay Enquiry
-              </Link>
+            <ul className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm text-[#F5EFE6]/85">
+              <li>
+                <Link href="/about" className="hover:text-[#F5EFE6] hover:underline">
+                  About Relax
+                </Link>
+              </li>
+              <li>
+                <Link href="/menu" className="hover:text-[#F5EFE6] hover:underline">
+                  Restaurant Menu
+                </Link>
+              </li>
+              <li>
+                <Link href="/dining" className="hover:text-[#F5EFE6] hover:underline">
+                  Dining Spaces
+                </Link>
+              </li>
+              <li>
+                <Link href="/rooms" className="hover:text-[#F5EFE6] hover:underline">
+                  Family Rooms
+                </Link>
+              </li>
+              <li>
+                <Link href="/bar-social" className="hover:text-[#F5EFE6] hover:underline">
+                  Bar &amp; Social
+                </Link>
+              </li>
+              <li>
+                <Link href="/gallery" className="hover:text-[#F5EFE6] hover:underline">
+                  Gallery
+                </Link>
+              </li>
+              <li>
+                <Link href="/reviews" className="hover:text-[#F5EFE6] hover:underline">
+                  Guest Reviews
+                </Link>
+              </li>
+              <li>
+                <Link href="/contact" className="hover:text-[#F5EFE6] hover:underline">
+                  Contact
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          <div className="space-y-3">
+            <h2 className="font-serif text-lg font-semibold text-[#F5EFE6]">
+              Opening Hours
+            </h2>
+            {businessInfo.openingHours.length > 0 ? (
+              <ul className="space-y-2 text-sm text-[#F5EFE6]/85">
+                {businessInfo.openingHours.map((entry, idx) => (
+                  <li key={`${entry.label}-${idx}`} className="flex items-start gap-2">
+                    <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[#F5EFE6]/65" aria-hidden="true" />
+                    <div>
+                      <span className="font-medium text-[#F5EFE6]">{entry.label}:</span>{" "}
+                      <span>{entry.isClosed ? "Closed" : entry.hours}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm leading-relaxed text-[#F5EFE6]/75">
+                Opening hours updated in CMS. Reach out via our contact enquiry
+                form for seasonal timings.
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <h2 className="font-serif text-lg font-semibold text-[#F5EFE6]">
+              Visit &amp; Connect
+            </h2>
+            <div className="space-y-2.5 text-sm text-[#F5EFE6]/85">
+              <div className="flex items-start gap-2">
+                <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#F5EFE6]/70" aria-hidden="true" />
+                <span>{fullAddress}</span>
+              </div>
+
+              {businessInfo.primaryPhone ? (
+                <div className="flex items-center gap-2">
+                  <Phone className="h-4 w-4 shrink-0 text-[#F5EFE6]/70" aria-hidden="true" />
+                  <a
+                    href={`tel:${businessInfo.primaryPhone}`}
+                    className="hover:text-[#F5EFE6] hover:underline"
+                  >
+                    {businessInfo.primaryPhone}
+                  </a>
+                </div>
+              ) : null}
+
+              {businessInfo.publicEmail ? (
+                <div className="flex items-center gap-2">
+                  <Mail className="h-4 w-4 shrink-0 text-[#F5EFE6]/70" aria-hidden="true" />
+                  <a
+                    href={`mailto:${businessInfo.publicEmail}`}
+                    className="break-all hover:text-[#F5EFE6] hover:underline"
+                  >
+                    {businessInfo.publicEmail}
+                  </a>
+                </div>
+              ) : null}
+
+              {businessInfo.googleMapsUrl ? (
+                <div>
+                  <a
+                    href={businessInfo.googleMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-[#F5EFE6] underline decoration-[#F5EFE6]/45 underline-offset-4 hover:decoration-[#F5EFE6]"
+                  >
+                    <span>Open in Google Maps</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+              ) : null}
+
+              {!hasContactChannels ? (
+                <p className="text-xs leading-relaxed text-[#F5EFE6]/70">
+                  Direct phone, WhatsApp, and map links appear here once
+                  configured in the CMS.{" "}
+                  <Link href="/contact" className="underline underline-offset-4">
+                    Send an enquiry
+                  </Link>
+                  .
+                </p>
+              ) : null}
             </div>
 
-            {(socialLinks.length > 0 || businessInfo.googleMapsUrl) && (
-              <div className="pt-1 space-y-2">
-                <p className="text-xs font-medium text-[#D5C8B6]">Links</p>
-                <ul className="space-y-1.5 text-sm">
-                  {socialLinks.map((link) => (
-                    <li key={link.id}>
-                      <a
-                        href={link.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-[#E6DDD0] hover:text-[#FAF6F0] hover:underline underline-offset-4"
-                      >
-                        <span>{link.label}</span>
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    </li>
-                  ))}
-                  {socialLinks.length === 0 && businessInfo.googleMapsUrl && (
-                    <li>
-                      <a
-                        href={businessInfo.googleMapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-[#E6DDD0] hover:text-[#FAF6F0] hover:underline underline-offset-4"
-                      >
-                        <span>Google Maps</span>
-                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      </a>
-                    </li>
-                  )}
-                </ul>
+            {socialLinks.length > 0 ? (
+              <div className="flex flex-wrap gap-2 pt-2">
+                {socialLinks.map((link) => (
+                  <a
+                    key={link.id}
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[36px] items-center rounded-full border border-[#F5EFE6]/25 px-3 py-1 text-xs font-medium text-[#F5EFE6] transition-colors hover:bg-[#F5EFE6]/10"
+                  >
+                    {link.label}
+                  </a>
+                ))}
               </div>
-            )}
+            ) : null}
           </div>
         </div>
 
-        <div className="mt-12 flex flex-col gap-3 border-t border-[#4A3728] pt-6 text-xs text-[#D5C8B6] sm:flex-row sm:items-center sm:justify-between">
+        <div className="mt-10 flex flex-col items-start justify-between gap-3 border-t border-[#F5EFE6]/15 pt-6 text-xs text-[#F5EFE6]/70 sm:flex-row sm:items-center">
           <p>
-            © {new Date().getFullYear()} {businessInfo.name}, {businessInfo.locality},{" "}
-            {businessInfo.state}.
+            © {new Date().getFullYear()} {businessInfo.businessName}, {businessInfo.locality}. All rights reserved.
           </p>
-          <div className="flex items-center gap-5">
-            <Link
-              href="/contact"
-              className="hover:text-[#FAF6F0] hover:underline underline-offset-4"
-            >
-              Contact &amp; Directions
-            </Link>
-            <Link
-              href="/admin"
-              className="text-[#D5C8B6]/80 hover:text-[#FAF6F0] hover:underline underline-offset-4"
-            >
-              Staff CMS
-            </Link>
-          </div>
+          {/* Plain anchor avoids Next.js RSC prefetching of /admin/login on public pages */}
+          <a
+            href="/admin/login"
+            className="text-[#F5EFE6]/65 underline decoration-[#F5EFE6]/30 underline-offset-4 transition-colors hover:text-[#F5EFE6]"
+          >
+            Staff Portal
+          </a>
         </div>
       </div>
     </footer>

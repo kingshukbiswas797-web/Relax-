@@ -1,135 +1,106 @@
+import type { Prisma } from "@prisma/client";
 import { NextRequest } from "next/server";
-import { AppError, apiError, apiOk, handleApiError } from "@/lib/api-response";
-import { requireAdminSession } from "@/lib/auth";
-import { generateReferenceCode } from "@/lib/booking-engine";
-import { prisma } from "@/lib/db";
-import { logger } from "@/lib/logger";
-import { checkFormRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
 import {
-  contactCreateSchema,
-  contactQuerySchema,
-} from "@/lib/validators/content";
+  created,
+  handleRouteError,
+  ok,
+  rateLimited,
+} from "@/lib/api-response";
+import { requireAuth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { getRateLimitConfig } from "@/lib/env";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { contactQuerySchema, createContactMessageSchema } from "@/lib/validators";
 
-export async function POST(req: NextRequest) {
+export const dynamic = "force-dynamic";
+
+export async function GET(req: NextRequest) {
   try {
-    const rateLimit = checkFormRateLimit(req, "contact");
-    if (!rateLimit.allowed) {
-      return apiError(
-        "RATE_LIMIT_EXCEEDED",
-        "Too many messages submitted. Please try again later.",
-        429,
-        undefined,
-        rateLimitHeaders(rateLimit)
-      );
+    await requireAuth(req);
+    const sp = req.nextUrl.searchParams;
+    const query = contactQuerySchema.parse({
+      page: sp.get("page") ?? undefined,
+      pageSize: sp.get("pageSize") ?? undefined,
+      status: sp.get("status") ?? undefined,
+    });
+
+    const where: Prisma.ContactMessageWhereInput = {};
+    if (query.status) {
+      where.status = query.status;
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
+    const skip = (query.page - 1) * query.pageSize;
+    const [items, total] = await Promise.all([
+      prisma.contactMessage.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: query.pageSize,
+        include: {
+          handledBy: {
+            select: {
+              id: true,
+              name: true,
+              email: true,
+            },
+          },
+        },
+      }),
+      prisma.contactMessage.count({ where }),
+    ]);
+
+    return ok(items, {
+      page: query.page,
+      pageSize: query.pageSize,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
+    });
+  } catch (error) {
+    return handleRouteError(error, "GET /api/contact");
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    const clientIp = getClientIp(req);
+    const { formMax, windowMs } = getRateLimitConfig();
+    const rl = checkRateLimit("contact", clientIp, formMax, windowMs);
+    if (!rl.allowed) {
+      return rateLimited(rl.retryAfterSeconds);
     }
 
-    const parsed = contactCreateSchema.parse(rawBody);
+    const body = await req.json();
+    const parsed = createContactMessageSchema.parse(body);
 
-    const created = await prisma.contactMessage.create({
+    const message = await prisma.contactMessage.create({
       data: {
-        referenceCode: generateReferenceCode("CT"),
+        userId: null,
         senderName: parsed.senderName,
-        contactNumber: parsed.contactNumber,
-        email: parsed.email,
+        senderEmail: parsed.senderEmail ?? null,
+        senderPhone: parsed.senderPhone ?? null,
         subject: parsed.subject,
         message: parsed.message,
+        enquiryTopic: parsed.enquiryTopic ?? null,
         status: "PENDING",
+        internalNotes: null,
+        handledById: null,
+        ipAddress: clientIp || null,
       },
       select: {
         id: true,
-        referenceCode: true,
         senderName: true,
+        senderEmail: true,
+        senderPhone: true,
         subject: true,
+        message: true,
+        enquiryTopic: true,
         status: true,
         createdAt: true,
       },
     });
 
-    logger.info("Contact message submitted", {
-      referenceCode: created.referenceCode,
-      status: created.status,
-    });
-
-    return apiOk(
-      {
-        ...created,
-        createdAt: created.createdAt.toISOString(),
-      },
-      undefined,
-      201,
-      rateLimitHeaders(rateLimit)
-    );
-  } catch (err) {
-    return handleApiError(err);
-  }
-}
-
-export async function GET(req: NextRequest) {
-  try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-
-    const searchParams = req.nextUrl.searchParams;
-    const parsedQuery = contactQuerySchema.parse({
-      page: searchParams.get("page") ?? undefined,
-      limit: searchParams.get("limit") ?? undefined,
-      status: searchParams.get("status") ?? undefined,
-    });
-
-    const where = parsedQuery.status ? { status: parsedQuery.status } : {};
-    const skip = (parsedQuery.page - 1) * parsedQuery.limit;
-
-    const [total, rows] = await Promise.all([
-      prisma.contactMessage.count({ where }),
-      prisma.contactMessage.findMany({
-        where,
-        orderBy: { createdAt: "desc" },
-        skip,
-        take: parsedQuery.limit,
-        select: {
-          id: true,
-          referenceCode: true,
-          senderName: true,
-          contactNumber: true,
-          email: true,
-          subject: true,
-          message: true,
-          status: true,
-          internalNotes: true,
-          handledByAdminId: true,
-          createdAt: true,
-          updatedAt: true,
-          handledByAdmin: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              role: true,
-            },
-          },
-        },
-      }),
-    ]);
-
-    const items = rows.map((row) => ({
-      ...row,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    }));
-
-    return apiOk(items, {
-      page: parsedQuery.page,
-      limit: parsedQuery.limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / parsedQuery.limit)),
-    });
-  } catch (err) {
-    return handleApiError(err);
+    return created(message);
+  } catch (error) {
+    return handleRouteError(error, "POST /api/contact");
   }
 }

@@ -1,379 +1,211 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AirVent, Check, Trees, Users, Utensils } from "lucide-react";
-import { SelectDiningSpaceButton, TableReservationForm } from "@/components/forms";
+import { ArrowRight, Check, Snowflake, Trees, Users } from "lucide-react";
+import { TableReservationForm } from "@/components/forms";
 import { PageHeader } from "@/components/layout";
+import { getDiningPageData } from "@/components/sections/public-data";
 import {
   Badge,
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
+  EmptyState,
+  ErrorState,
   SlotImage,
-  buttonVariants,
 } from "@/components/ui";
-import { prisma } from "@/lib/db";
-import {
-  isValidImageSlotKey,
-  resolveImageSlots,
-  type ImageSlotKey,
-} from "@/lib/image-slots";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
-  title: "Dining Experiences & Table Reservations",
+  title: "Dining Experiences",
   description:
-    "Explore five distinct dining spaces at Relax in Tehatta, Nadia: AC Dining 1 & 2, Indoor Dining 3, private Cottage Dining, and open-air Garden & Lawn.",
+    "Explore five distinct dining spaces at Relax in Tehatta: AC Dining 1, AC Dining 2, Indoor Dining 3, Cottage Dining, and Garden & Lawn, and send a table reservation enquiry.",
+  alternates: {
+    canonical: "/dining",
+  },
 };
 
-interface DiningAreaView {
-  id: string;
-  name: string;
-  slug: string;
-  areaType: string;
-  description: string;
-  capacity: number | null;
-  seatingNotes: string | null;
-  features: string[];
-  imageUrl: string | null;
-  imageSlotKey: string | null;
-  isAc: boolean;
-}
-
-const FALLBACK_DINING_AREAS: DiningAreaView[] = [
-  {
-    id: "fallback-ac-dining-1",
-    name: "AC Dining 1",
-    slug: "ac-dining-1",
-    areaType: "AC_DINING",
-    description:
-      "Our primary climate-controlled family dining hall designed with warm timber tones and comfortable seating for everyday meals and weekend gatherings.",
-    capacity: null,
-    seatingNotes: "Seating capacity can be configured in the CMS.",
-    features: ["Air-Conditioned", "Family Seating", "Full Table Service"],
-    imageUrl: "/placeholders/ac_dining.svg",
-    imageSlotKey: "ac_dining",
-    isAc: true,
-  },
-  {
-    id: "fallback-ac-dining-2",
-    name: "AC Dining 2",
-    slug: "ac-dining-2",
-    areaType: "AC_DINING",
-    description:
-      "A dedicated secondary air-conditioned hall ideal for extended family dinners, quiet lunches, and small group celebrations.",
-    capacity: null,
-    seatingNotes: "Seating capacity can be configured in the CMS.",
-    features: ["Air-Conditioned", "Group Friendly", "Quiet Ambience"],
-    imageUrl: "/placeholders/ac_dining.svg",
-    imageSlotKey: "ac_dining",
-    isAc: true,
-  },
-  {
-    id: "fallback-indoor-dining-3",
-    name: "Indoor Dining 3",
-    slug: "indoor-dining-3",
-    areaType: "INDOOR_DINING",
-    description:
-      "An airy, well-ventilated indoor dining space blending rustic brickwork and warm lighting for relaxed casual dining.",
-    capacity: null,
-    seatingNotes: "Seating capacity can be configured in the CMS.",
-    features: ["Indoor Covered", "Breezy Layout", "Casual Dining"],
-    imageUrl: "/placeholders/interiors.svg",
-    imageSlotKey: "interiors",
-    isAc: false,
-  },
-  {
-    id: "fallback-cottage-dining",
-    name: "Cottage Dining",
-    slug: "cottage-dining",
-    areaType: "COTTAGE_DINING",
-    description:
-      "Private rustic-style cottages nestled on the grounds, offering an intimate and unhurried dining setting for families and small groups.",
-    capacity: null,
-    seatingNotes: "Cottage seating count can be configured in the CMS.",
-    features: ["Semi-Private Cottages", "Rustic Charm", "Unhurried Setting"],
-    imageUrl: "/placeholders/cottage_dining.svg",
-    imageSlotKey: "cottage_dining",
-    isAc: false,
-  },
-  {
-    id: "fallback-garden-lawn",
-    name: "Garden and Lawn",
-    slug: "garden-and-lawn",
-    areaType: "GARDEN_LAWN",
-    description:
-      "Open-air manicured lawn and garden seating surrounded by greenery—suited for evening dining under the sky and seasonal family get-togethers.",
-    capacity: null,
-    seatingNotes: "Outdoor lawn setup varies with season and weather.",
-    features: ["Open-Air Lawn", "Evening Lighting", "Green Surroundings"],
-    imageUrl: "/placeholders/garden_lawn.svg",
-    imageSlotKey: "garden_lawn",
-    isAc: false,
-  },
-];
-
-function formatAreaTypeLabel(areaType: string): string {
-  switch (areaType) {
-    case "AC_DINING":
-      return "AC Dining Hall";
-    case "INDOOR_DINING":
-      return "Indoor Dining";
-    case "COTTAGE_DINING":
-      return "Cottage Seating";
-    case "GARDEN_LAWN":
-      return "Open-Air Garden & Lawn";
-    default:
-      return "Dining Space";
-  }
-}
-
-function resolveAreaSlotKey(area: DiningAreaView): ImageSlotKey {
-  if (area.imageSlotKey && isValidImageSlotKey(area.imageSlotKey)) {
-    return area.imageSlotKey;
-  }
-  switch (area.areaType) {
-    case "AC_DINING":
-      return "ac_dining";
-    case "COTTAGE_DINING":
-      return "cottage_dining";
-    case "GARDEN_LAWN":
-      return "garden_lawn";
-    default:
-      return "interiors";
-  }
-}
-
-async function loadDiningPageData() {
-  try {
-    const [areas, slotsSetting] = await Promise.all([
-      prisma.diningArea.findMany({
-        where: { isActive: true },
-        orderBy: [{ displayOrder: "asc" }, { name: "asc" }],
-        select: {
-          id: true,
-          name: true,
-          slug: true,
-          areaType: true,
-          description: true,
-          capacity: true,
-          seatingNotes: true,
-          features: true,
-          imageUrl: true,
-          imageSlotKey: true,
-          isAc: true,
-        },
-      }),
-      prisma.websiteSetting.findUnique({
-        where: { key: "images.slots" },
-        select: { valueJson: true },
-      }),
-    ]);
-
-    return {
-      areas: areas.length > 0 ? areas : FALLBACK_DINING_AREAS,
-      imageSlots: resolveImageSlots(slotsSetting?.valueJson),
-      hasRealIds: areas.length > 0,
-    };
-  } catch {
-    return {
-      areas: FALLBACK_DINING_AREAS,
-      imageSlots: resolveImageSlots(null),
-      hasRealIds: false,
-    };
-  }
-}
+const AREA_DEFAULT_SLOT: Record<string, string> = {
+  AC_DINING: "ac_dining_1",
+  INDOOR_DINING: "indoor_dining_3",
+  COTTAGE_DINING: "cottage_dining",
+  GARDEN_LAWN: "garden_lawn",
+  BAR_SOCIAL: "bar_social",
+};
 
 export default async function DiningPage({
   searchParams,
 }: {
-  searchParams: Promise<{ area?: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const params = await searchParams;
-  const { areas, imageSlots, hasRealIds } = await loadDiningPageData();
+  const sp = await searchParams;
+  const initialAreaId = typeof sp.area === "string" ? sp.area.trim() : "";
 
-  const formAreaOptions = hasRealIds
-    ? areas.map((a) => ({
-        id: a.id,
-        name: a.name,
-        slug: a.slug,
-        isAc: a.isAc,
-        capacity: a.capacity,
-      }))
-    : [];
+  const result = await getDiningPageData();
+  const { diningAreas, imageSlotOverrides } = result.data;
 
-  const initialDiningAreaId =
-    params?.area && formAreaOptions.some((a) => a.id === params.area)
-      ? params.area
-      : null;
+  const diningSpaces = diningAreas.filter(
+    (area) => area.areaType !== "BAR_SOCIAL"
+  );
 
   return (
-    <div className="pb-16">
+    <div className="bg-[#F5EFE6]">
       <PageHeader
+        eyebrow="Five Distinct Dining Atmospheres"
         title="Dining Experiences"
-        description="Choose the setting that suits your gathering in Tehatta—from two climate-controlled AC dining halls and an airy indoor room to semi-private cottages and our open-air garden lawn."
+        description="Choose from two climate-controlled AC dining halls, an airy indoor hall, private rustic cottages, or our open-air garden lawn in Tehatta."
         action={
-          <div className="flex flex-wrap gap-3">
-            <a
-              href="#reserve-table"
-              className={buttonVariants({ variant: "primary", size: "md" })}
-            >
-              Reserve a Table
-            </a>
-            <Link
-              href="/menu"
-              className={buttonVariants({ variant: "outline", size: "md" })}
-            >
-              Explore the Menu
-            </Link>
-          </div>
+          <a
+            href="#reserve"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#A44A3F] px-5 py-2.5 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#8E3E34]"
+          >
+            <span>Request a Table</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </a>
         }
       />
 
-      <section className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
-        <div className="mb-10 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
-          <div className="max-w-2xl space-y-2">
-            <h2 className="font-serif text-3xl font-semibold text-[#4A3728]">
-              Five Spaces, One Kitchen
-            </h2>
-            <p className="text-sm leading-relaxed text-[#5C534B] sm:text-base">
-              Every seating zone is served directly from the Relax kitchen—featuring our
-              signature dum biryani, tandoor dishes, Indian curries, and family platters.
-            </p>
-          </div>
-          <p className="text-xs font-medium text-[#5C534B]">
-            {areas.length} active dining zones
-          </p>
-        </div>
+      <div className="mx-auto max-w-7xl space-y-14 px-4 py-10 sm:px-6 sm:py-14 lg:px-8">
+        {!result.ok ? (
+          <ErrorState
+            title="Unable to load dining spaces"
+            description={
+              result.error ||
+              "Dining areas could not be loaded right now. You can still submit a table enquiry below."
+            }
+          />
+        ) : diningSpaces.length === 0 ? (
+          <EmptyState
+            title="Dining spaces are being updated"
+            description="Our dining hall configurations will appear here once updated in the CMS."
+            actionLabel="Contact Relax"
+            actionHref="/contact"
+          />
+        ) : (
+          <section className="grid gap-8 md:grid-cols-2">
+            {diningSpaces.map((area) => {
+              const slotKey =
+                area.slotKey ||
+                AREA_DEFAULT_SLOT[area.areaType] ||
+                "interiors";
 
-        <div className="grid gap-8 lg:grid-cols-2">
-          {areas.map((area, index) => {
-            const slotKey = resolveAreaSlotKey(area);
-            const slot = imageSlots[slotKey];
-            const imageSrc =
-              area.imageUrl && !area.imageUrl.startsWith("/placeholders/")
-                ? area.imageUrl
-                : slot?.imageUrl || area.imageUrl || undefined;
-            const isFullSpan = areas.length % 2 === 1 && index === areas.length - 1;
-
-            return (
-              <Card
-                key={area.id}
-                elevated
-                className={`flex flex-col overflow-hidden ${
-                  isFullSpan ? "lg:col-span-2 lg:grid lg:grid-cols-12" : ""
-                }`}
-              >
-                <div className={isFullSpan ? "lg:col-span-6" : ""}>
+              return (
+                <Card
+                  key={area.id}
+                  tone="warm"
+                  className="flex flex-col overflow-hidden"
+                >
                   <SlotImage
                     slotKey={slotKey}
-                    src={imageSrc}
-                    alt={`${area.name} at Relax, Tehatta`}
-                    aspectRatio={slotKey === "garden_lawn" ? "16:10" : "4:3"}
-                    className="h-full"
+                    overrides={imageSlotOverrides}
+                    src={area.imageUrl}
+                    alt={area.imageAlt || area.name}
+                    aspectRatio="4:3"
+                    roundedClassName="rounded-none"
                   />
-                </div>
-
-                <div
-                  className={`flex flex-1 flex-col justify-between ${
-                    isFullSpan ? "lg:col-span-6" : ""
-                  }`}
-                >
-                  <div>
-                    <CardHeader>
-                      <div className="mb-2 flex flex-wrap items-center gap-2">
-                        {area.isAc ? (
-                          <Badge variant="sage">
-                            <AirVent className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Air-Conditioned</span>
+                  <CardContent className="flex flex-1 flex-col justify-between gap-5 p-6">
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {area.isAirConditioned ? (
+                          <Badge variant="oat">
+                            <Snowflake className="h-3 w-3" aria-hidden="true" />{" "}
+                            Air Conditioned
                           </Badge>
                         ) : area.areaType === "GARDEN_LAWN" ? (
                           <Badge variant="sage">
-                            <Trees className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Open-Air Lawn</span>
+                            <Trees className="h-3 w-3" aria-hidden="true" />{" "}
+                            Open-Air Garden
                           </Badge>
+                        ) : area.areaType === "COTTAGE_DINING" ? (
+                          <Badge variant="rust">Private Cottage</Badge>
                         ) : (
-                          <Badge variant="default">
-                            <Utensils className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>{formatAreaTypeLabel(area.areaType)}</span>
-                          </Badge>
+                          <Badge variant="oat">Indoor Seating</Badge>
                         )}
-                        <Badge variant="outline">
-                          <Users className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>
-                            {area.capacity !== null
-                              ? `Up to ${area.capacity} guests`
-                              : "Capacity confirmed on enquiry"}
-                          </span>
-                        </Badge>
-                      </div>
-                      <CardTitle className="text-2xl">{area.name}</CardTitle>
-                      <CardDescription>{area.description}</CardDescription>
-                    </CardHeader>
 
-                    <CardContent className="space-y-4">
-                      {area.features.length > 0 && (
-                        <ul className="grid grid-cols-1 gap-2 text-sm text-[#4A3728] sm:grid-cols-2">
-                          {area.features.map((feat) => (
-                            <li key={feat} className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs text-[#2A2A2A]/75">
+                          <Users className="h-3.5 w-3.5 text-[#4A3728]" aria-hidden="true" />
+                          {area.capacity !== null
+                            ? `Up to ${area.capacity} guests`
+                            : "Seating capacity shared on enquiry"}
+                        </span>
+                      </div>
+
+                      <h2 className="font-serif text-2xl font-semibold text-[#4A3728] sm:text-3xl">
+                        {area.name}
+                      </h2>
+
+                      {area.shortTagline ? (
+                        <p className="text-sm font-medium text-[#A44A3F]">
+                          {area.shortTagline}
+                        </p>
+                      ) : null}
+
+                      {area.description ? (
+                        <p className="text-sm leading-relaxed text-[#2A2A2A]/85">
+                          {area.description}
+                        </p>
+                      ) : null}
+
+                      {area.highlights.length > 0 ? (
+                        <ul className="grid grid-cols-1 gap-1.5 pt-1 text-xs text-[#2A2A2A]/85">
+                          {area.highlights.map((item) => (
+                            <li key={item} className="flex items-center gap-2">
                               <Check
-                                className="h-4 w-4 shrink-0 text-[#4B5941]"
+                                className="h-3.5 w-3.5 shrink-0 text-[#7B8B6F]"
                                 aria-hidden="true"
                               />
-                              <span>{feat}</span>
+                              <span>{item}</span>
                             </li>
                           ))}
                         </ul>
-                      )}
+                      ) : null}
+                    </div>
 
-                      {area.seatingNotes && (
-                        <p className="rounded-md border border-[#E6DDD0] bg-[#F5EFE6] px-3.5 py-2.5 text-xs leading-relaxed text-[#5C534B]">
-                          {area.seatingNotes}
-                        </p>
-                      )}
-                    </CardContent>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-4 border-t border-[#E6DDD0] px-6 py-4">
-                    <span className="text-xs text-[#5C534B]">
-                      {area.isAc
-                        ? "Climate-controlled seating"
-                        : "Advance enquiry recommended for groups"}
-                    </span>
-                    {hasRealIds ? (
-                      <SelectDiningSpaceButton
-                        diningAreaId={area.id}
-                        diningAreaName={area.name}
-                      />
-                    ) : (
-                      <a
-                        href="#reserve-table"
-                        className={buttonVariants({ variant: "outline", size: "md" })}
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#4A3728]/10 pt-4">
+                      <Link
+                        href="/menu"
+                        className="text-xs font-semibold text-[#4A3728] underline underline-offset-4 hover:text-[#A44A3F]"
                       >
-                        Enquire for This Space
-                      </a>
-                    )}
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
-        </div>
-      </section>
+                        Explore Menu
+                      </Link>
+                      {area.isReservable ? (
+                        <a
+                          href={`?area=${encodeURIComponent(area.id)}#reserve`}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[#A44A3F] px-4 py-2 text-xs font-medium text-[#F5EFE6] transition-colors hover:bg-[#8E3E34]"
+                        >
+                          <span>Enquire for {area.name}</span>
+                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </a>
+                      ) : null}
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </section>
+        )}
 
-      <section
-        id="reserve-table"
-        className="border-t border-[#E6DDD0] bg-[#FAF6F0]/60 py-14 scroll-mt-20"
-      >
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
+        <section
+          id="reserve"
+          className="scroll-mt-24 rounded-2xl border border-[#4A3728]/20 bg-[#FAF6F0] p-6 sm:p-8 lg:p-10"
+        >
+          <div className="mb-6 max-w-2xl space-y-2">
+            <Badge variant="rust">Table Reservation Enquiry</Badge>
+            <h2 className="font-serif text-3xl font-semibold text-[#4A3728]">
+              Request a Table at Relax
+            </h2>
+            <p className="text-sm leading-relaxed text-[#2A2A2A]/80">
+              Let us know your preferred date, dining atmosphere, and party
+              size. All enquiries enter our team queue and are confirmed
+              directly by our staff.
+            </p>
+          </div>
+
           <TableReservationForm
-            diningAreas={formAreaOptions}
-            initialDiningAreaId={initialDiningAreaId}
+            diningAreas={diningSpaces}
+            initialDiningAreaId={initialAreaId}
           />
-        </div>
-      </section>
+        </section>
+      </div>
     </div>
   );
 }

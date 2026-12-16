@@ -1,83 +1,80 @@
 "use client";
 
 import * as React from "react";
-import { IMAGE_SLOTS, type ImageSlotKey } from "@/lib/image-slots";
+import {
+  getImageSlot,
+  IMAGE_SLOTS,
+  resolveSlotMedia,
+  type ImageSlotKey,
+  type SlotMediaOverride,
+} from "@/lib/image-slots";
 
-export type SlotAspectRatio = "16:9" | "4:3" | "16:10" | "1:1" | "3:2" | "auto";
-
-export interface SlotImageProps {
-  slotKey?: ImageSlotKey;
-  src?: string | null;
-  alt?: string;
-  aspectRatio?: SlotAspectRatio;
-  priority?: boolean;
-  fallbackSrc?: string;
-  objectFit?: "cover" | "contain";
-  className?: string;
-  imgClassName?: string;
-  sizes?: string;
-}
+export type SlotAspectRatio = "16:9" | "4:3" | "3:2" | "1:1" | "4:5";
 
 const ASPECT_CLASSES: Record<SlotAspectRatio, string> = {
   "16:9": "aspect-video",
   "4:3": "aspect-[4/3]",
-  "16:10": "aspect-[16/10]",
-  "1:1": "aspect-square",
   "3:2": "aspect-[3/2]",
-  auto: "",
+  "1:1": "aspect-square",
+  "4:5": "aspect-[4/5]",
 };
 
+export interface SlotImageProps {
+  slotKey?: ImageSlotKey | string;
+  overrides?: Record<string, SlotMediaOverride | undefined> | null;
+  src?: string | null;
+  alt?: string | null;
+  aspectRatio?: SlotAspectRatio;
+  priority?: boolean;
+  className?: string;
+  imgClassName?: string;
+  roundedClassName?: string;
+}
+
 export function SlotImage({
-  slotKey,
+  slotKey = "interiors",
+  overrides,
   src,
   alt,
   aspectRatio,
   priority = false,
-  fallbackSrc,
-  objectFit = "cover",
   className = "",
   imgClassName = "",
+  roundedClassName = "rounded-xl",
 }: SlotImageProps) {
-  const slotDef = slotKey ? IMAGE_SLOTS[slotKey] : undefined;
-  const resolvedFallback =
-    fallbackSrc || slotDef?.defaultUrl || "/placeholders/gallery.svg";
-  const desiredSrc = src && src.trim() ? src.trim() : resolvedFallback;
-  const resolvedAlt =
-    alt && alt.trim()
-      ? alt.trim()
-      : slotDef
-        ? `${slotDef.label} — Relax, Tehatta`
-        : "Relax, Tehatta hospitality visual";
+  const resolved = resolveSlotMedia(slotKey, overrides, src, alt);
+  const slotDef = getImageSlot(slotKey) ?? IMAGE_SLOTS.interiors;
+  const fallbackUrl = slotDef.defaultUrl;
+  const targetAspect: SlotAspectRatio = aspectRatio ?? resolved.aspectRatio;
 
-  const [failedSrc, setFailedSrc] = React.useState<string | null>(null);
-  const currentSrc = failedSrc === desiredSrc ? resolvedFallback : desiredSrc;
-
-  const effectiveAspect: SlotAspectRatio =
-    aspectRatio ?? slotDef?.aspectRatio ?? "4:3";
+  const [failedUrl, setFailedUrl] = React.useState<string | null>(null);
+  const currentSrc = failedUrl === resolved.url ? fallbackUrl : resolved.url;
 
   return (
     <div
       className={[
-        "relative w-full overflow-hidden bg-[#E6DDD0]",
-        ASPECT_CLASSES[effectiveAspect],
+        "relative w-full overflow-hidden bg-[#EDE4D7]",
+        ASPECT_CLASSES[targetAspect],
+        roundedClassName,
         className,
       ]
         .filter(Boolean)
         .join(" ")}
     >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={currentSrc}
-        alt={resolvedAlt}
-        loading={priority ? "eager" : "lazy"}
+        alt={resolved.alt}
         decoding="async"
+        loading={priority ? "eager" : "lazy"}
+        style={{ filter: "none" }}
         onError={() => {
-          if (desiredSrc !== resolvedFallback && failedSrc !== desiredSrc) {
-            setFailedSrc(desiredSrc);
+          if (currentSrc !== fallbackUrl) {
+            setFailedUrl(resolved.url);
           }
         }}
         className={[
-          "h-full w-full",
-          objectFit === "contain" ? "object-contain" : "object-cover",
+          "slot-photo-img block h-full w-full object-cover",
           imgClassName,
         ]
           .filter(Boolean)

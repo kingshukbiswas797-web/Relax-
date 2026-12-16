@@ -1,788 +1,563 @@
 "use client";
 
 import * as React from "react";
-import { Image as ImageIcon, Layers, Pencil, Plus, RotateCcw, Save, Star, Trash2 } from "lucide-react";
+import type { GalleryCategory, StorageProvider } from "@prisma/client";
+import { Pencil, Plus, Trash2 } from "lucide-react";
+import {
+  createGalleryImageAction,
+  deleteGalleryImageAction,
+  saveSettingsAction,
+  updateGalleryImageAction,
+} from "@/app/admin/actions";
+import type {
+  AdminGalleryImageRow,
+  AdminSettingsSnapshot,
+} from "@/components/admin/AdminTypes";
+import { ImageUploadField } from "@/components/admin/ImageUploadField";
 import {
   Badge,
   Button,
   Card,
   CardContent,
+  CardDescription,
   CardHeader,
   CardTitle,
   EmptyState,
-  ErrorState,
   Input,
   Modal,
-  Pagination,
   Select,
-  Skeleton,
   SlotImage,
   useToast,
 } from "@/components/ui";
-import {
-  IMAGE_SLOT_KEYS,
-  IMAGE_SLOTS,
-  type ImageSlotKey,
-} from "@/lib/image-slots";
-import { AdminApiError, adminFetch, formatEnumLabel } from "./adminApi";
-import type {
-  GalleryCategory,
-  GalleryImageDTO,
-  PaginationMeta,
-  SettingsPayloadDTO,
-} from "./AdminTypes";
-import { ImageUploadField } from "./ImageUploadField";
+import { IMAGE_SLOT_LIST } from "@/lib/image-slots";
+import type { ImageSlotOverridesMap } from "@/components/sections/public-types";
 
-const GALLERY_CATEGORY_OPTIONS: Array<{ value: GalleryCategory; label: string }> = [
-  { value: "FOOD", label: "Food" },
-  { value: "BIRYANI", label: "Biryani" },
-  { value: "RESTAURANT_INTERIORS", label: "Restaurant Interiors" },
-  { value: "AC_DINING", label: "AC Dining" },
-  { value: "COTTAGE_SEATING", label: "Cottage Seating" },
-  { value: "GARDEN", label: "Garden" },
-  { value: "LAWN", label: "Lawn" },
-  { value: "ROOMS", label: "Rooms" },
-  { value: "EXTERIOR", label: "Exterior" },
-];
-
-type SlotDraft = Record<ImageSlotKey, { imageUrl: string; altText: string }>;
-
-function buildDefaultSlotDraft(): SlotDraft {
-  const draft = {} as SlotDraft;
-  for (const key of IMAGE_SLOT_KEYS) {
-    draft[key] = {
-      imageUrl: IMAGE_SLOTS[key].defaultUrl,
-      altText: `${IMAGE_SLOTS[key].label} — Relax, Tehatta`,
-    };
-  }
-  return draft;
+export interface GallerySlotsManagerPanelProps {
+  galleryImages: AdminGalleryImageRow[];
+  imageSlotOverrides: ImageSlotOverridesMap;
+  onUpsertGalleryImage: (row: AdminGalleryImageRow) => void;
+  onDeleteGalleryImage: (id: string) => void;
+  onSettingsUpdated: (next: AdminSettingsSnapshot) => void;
 }
 
-export function GallerySlotsManagerPanel() {
-  const { showToast } = useToast();
+const GALLERY_CATEGORY_OPTIONS: { value: GalleryCategory; label: string }[] = [
+  { value: "EXTERIOR", label: "Exterior" },
+  { value: "INTERIORS", label: "Interiors" },
+  { value: "AC_DINING", label: "AC Dining" },
+  { value: "COTTAGE_DINING", label: "Cottage Dining" },
+  { value: "GARDEN_LAWN", label: "Garden & Lawn" },
+  { value: "SIGNATURE_DISHES", label: "Signature Dishes" },
+  { value: "GUEST_ROOMS", label: "Guest Rooms" },
+  { value: "BAR_SOCIAL", label: "Bar & Social" },
+  { value: "EVENTS_AMBIENCE", label: "Events & Ambience" },
+];
 
-  const [subTab, setSubTab] = React.useState<"slots" | "gallery">("slots");
+const ASPECT_RATIO_OPTIONS = [
+  { value: "4:3", label: "4:3 Standard Landscape" },
+  { value: "16:9", label: "16:9 Wide Banner" },
+  { value: "3:2", label: "3:2 Editorial Photo" },
+  { value: "1:1", label: "1:1 Square" },
+];
 
-  // 11-Slot Manager state
-  const [slotDraft, setSlotDraft] = React.useState<SlotDraft>(buildDefaultSlotDraft);
-  const [slotsLoading, setSlotsLoading] = React.useState(true);
-  const [slotsError, setSlotsError] = React.useState<string | null>(null);
-  const [savingSlots, setSavingSlots] = React.useState(false);
+export function GallerySlotsManagerPanel({
+  galleryImages,
+  imageSlotOverrides,
+  onUpsertGalleryImage,
+  onDeleteGalleryImage,
+  onSettingsUpdated,
+}: GallerySlotsManagerPanelProps) {
+  const { pushToast } = useToast();
 
-  // Gallery Photos state
-  const [photos, setPhotos] = React.useState<GalleryImageDTO[]>([]);
-  const [meta, setMeta] = React.useState<PaginationMeta>({
-    page: 1,
-    limit: 24,
-    total: 0,
-    totalPages: 1,
-  });
-  const [filterCategory, setFilterCategory] = React.useState<string>("");
-  const [page, setPage] = React.useState(1);
-  const [galleryLoading, setGalleryLoading] = React.useState(true);
-  const [galleryError, setGalleryError] = React.useState<string | null>(null);
-
-  // Gallery Modal state
+  const [subTab, setSubTab] = React.useState<"gallery" | "slots">("gallery");
+  const [categoryFilter, setCategoryFilter] = React.useState<string>("ALL");
   const [modalOpen, setModalOpen] = React.useState(false);
-  const [editingPhoto, setEditingPhoto] = React.useState<GalleryImageDTO | null>(null);
-  const [savingPhoto, setSavingPhoto] = React.useState(false);
-  const [photoFormError, setPhotoFormError] = React.useState<string | null>(null);
-  const [photoForm, setPhotoForm] = React.useState({
+  const [editingId, setEditingId] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [busyId, setBusyId] = React.useState<string | null>(null);
+
+  const [form, setForm] = React.useState({
     title: "",
-    altText: "",
     caption: "",
-    category: "FOOD" as GalleryCategory,
-    imageUrl: "",
-    storageKey: "",
+    altText: "",
+    category: "INTERIORS" as GalleryCategory,
+    slotKey: "",
+    imageUrl: "/placeholders/interiors.svg",
+    storageProvider: "PLACEHOLDER" as StorageProvider,
+    storageKey: null as string | null,
     aspectRatio: "4:3",
-    width: null as number | null,
-    height: null as number | null,
     isFeatured: false,
-    isActive: true,
+    isPublished: true,
     displayOrder: "0",
   });
 
-  const loadSlots = React.useCallback(async () => {
-    setSlotsLoading(true);
-    setSlotsError(null);
-    try {
-      const res = await adminFetch<SettingsPayloadDTO>(
-        "/api/settings?includeInactive=true"
-      );
-      const next = buildDefaultSlotDraft();
-      for (const key of IMAGE_SLOT_KEYS) {
-        const resolved = res.data.imageSlots?.[key];
-        if (resolved) {
-          next[key] = {
-            imageUrl: resolved.imageUrl,
-            altText: resolved.altText,
-          };
-        }
-      }
-      setSlotDraft(next);
-    } catch (err) {
-      setSlotsError(
-        err instanceof AdminApiError ? err.message : "Failed to load image slots."
-      );
-    } finally {
-      setSlotsLoading(false);
-    }
-  }, []);
+  // Centralized image_slots state
+  const [slotsDraft, setSlotsDraft] = React.useState<ImageSlotOverridesMap>(
+    imageSlotOverrides
+  );
+  const [savingSlots, setSavingSlots] = React.useState(false);
 
-  const loadGallery = React.useCallback(async () => {
-    setGalleryLoading(true);
-    setGalleryError(null);
-    const params = new URLSearchParams({
-      includeInactive: "true",
-      page: String(page),
-      limit: "24",
+  const filteredGallery = React.useMemo(() => {
+    if (categoryFilter === "ALL") return galleryImages;
+    return galleryImages.filter((img) => img.category === categoryFilter);
+  }, [galleryImages, categoryFilter]);
+
+  const openCreate = () => {
+    setEditingId(null);
+    setForm({
+      title: "",
+      caption: "",
+      altText: "",
+      category: "INTERIORS",
+      slotKey: "",
+      imageUrl: "/placeholders/interiors.svg",
+      storageProvider: "PLACEHOLDER",
+      storageKey: null,
+      aspectRatio: "4:3",
+      isFeatured: false,
+      isPublished: true,
+      displayOrder: String(galleryImages.length + 1),
     });
-    if (filterCategory) params.set("category", filterCategory);
+    setModalOpen(true);
+  };
 
+  const openEdit = (img: AdminGalleryImageRow) => {
+    setEditingId(img.id);
+    setForm({
+      title: img.title,
+      caption: img.caption ?? "",
+      altText: img.altText,
+      category: img.category,
+      slotKey: img.slotKey ?? "",
+      imageUrl: img.imageUrl,
+      storageProvider: img.storageProvider,
+      storageKey: img.storageKey,
+      aspectRatio: img.aspectRatio || "4:3",
+      isFeatured: img.isFeatured,
+      isPublished: img.isPublished,
+      displayOrder: String(img.displayOrder),
+    });
+    setModalOpen(true);
+  };
+
+  const handleSaveGallery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
     try {
-      const res = await adminFetch<GalleryImageDTO[]>(
-        `/api/gallery?${params.toString()}`
-      );
-      setPhotos(res.data);
-      if (res.meta) setMeta(res.meta);
-    } catch (err) {
-      setGalleryError(
-        err instanceof AdminApiError ? err.message : "Failed to load gallery images."
-      );
-    } finally {
-      setGalleryLoading(false);
-    }
-  }, [page, filterCategory]);
+      const payload = {
+        title: form.title,
+        caption: form.caption || null,
+        altText: form.altText || form.title,
+        category: form.category,
+        slotKey: form.slotKey.trim() || null,
+        imageUrl: form.imageUrl.trim(),
+        storageProvider: form.storageProvider,
+        storageKey: form.storageKey,
+        aspectRatio: form.aspectRatio,
+        isFeatured: form.isFeatured,
+        isPublished: form.isPublished,
+        displayOrder: Number.parseInt(form.displayOrder || "0", 10) || 0,
+      };
 
-  React.useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const res = await adminFetch<SettingsPayloadDTO>(
-          "/api/settings?includeInactive=true"
-        );
-        if (!active) return;
-        const next = buildDefaultSlotDraft();
-        for (const key of IMAGE_SLOT_KEYS) {
-          const resolved = res.data.imageSlots?.[key];
-          if (resolved) {
-            next[key] = {
-              imageUrl: resolved.imageUrl,
-              altText: resolved.altText,
-            };
-          }
-        }
-        setSlotDraft(next);
-        setSlotsError(null);
-      } catch (err) {
-        if (!active) return;
-        setSlotsError(
-          err instanceof AdminApiError ? err.message : "Failed to load image slots."
-        );
-      } finally {
-        if (active) setSlotsLoading(false);
+      const res = editingId
+        ? await updateGalleryImageAction(editingId, payload)
+        : await createGalleryImageAction(payload);
+
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Could not save gallery image",
+          description: res.error.message,
+        });
+        return;
       }
-    })();
-    return () => {
-      active = false;
-    };
-  }, []);
 
-  React.useEffect(() => {
-    let active = true;
-    (async () => {
-      const params = new URLSearchParams({
-        includeInactive: "true",
-        page: String(page),
-        limit: "24",
+      onUpsertGalleryImage(res.data);
+      setModalOpen(false);
+      pushToast({
+        tone: "success",
+        title: editingId ? "Gallery image updated" : "Gallery image added",
       });
-      if (filterCategory) params.set("category", filterCategory);
+    } finally {
+      setSaving(false);
+    }
+  };
 
-      try {
-        const res = await adminFetch<GalleryImageDTO[]>(
-          `/api/gallery?${params.toString()}`
-        );
-        if (!active) return;
-        setPhotos(res.data);
-        if (res.meta) setMeta(res.meta);
-        setGalleryError(null);
-      } catch (err) {
-        if (!active) return;
-        setGalleryError(
-          err instanceof AdminApiError ? err.message : "Failed to load gallery images."
-        );
-      } finally {
-        if (active) setGalleryLoading(false);
+  const handleDeleteGallery = async (img: AdminGalleryImageRow) => {
+    setBusyId(img.id);
+    try {
+      const res = await deleteGalleryImageAction(img.id);
+      if (!res.ok) {
+        pushToast({ tone: "error", title: "Delete failed", description: res.error.message });
+        return;
       }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [page, filterCategory]);
+      onDeleteGalleryImage(img.id);
+      pushToast({ tone: "success", title: `Removed "${img.title}"` });
+    } finally {
+      setBusyId(null);
+    }
+  };
 
-  async function saveImageSlots(nextDraft: SlotDraft, successTitle: string) {
+  const handleSaveSlots = async (e: React.FormEvent) => {
+    e.preventDefault();
     setSavingSlots(true);
     try {
-      await adminFetch("/api/settings", {
-        method: "PATCH",
-        body: JSON.stringify({
-          websiteSettings: [
-            {
-              key: "images.slots",
-              category: "media",
-              valueJson: nextDraft,
-              isPublic: true,
-            },
-          ],
-        }),
+      const cleaned: Record<string, { url?: string | null; alt?: string | null }> = {};
+      for (const def of IMAGE_SLOT_LIST) {
+        const entry = slotsDraft[def.key];
+        const url = entry?.url?.trim() || null;
+        const alt = entry?.alt?.trim() || null;
+        if (url || alt) {
+          cleaned[def.key] = { url, alt };
+        }
+      }
+
+      const res = await saveSettingsAction({
+        websiteSettings: [{ key: "image_slots", value: cleaned }],
       });
-      showToast({ title: successTitle, variant: "success" });
-    } catch (err) {
-      showToast({
-        title: "Failed to save image slots",
-        description: err instanceof AdminApiError ? err.message : "Save failed.",
-        variant: "error",
+      if (!res.ok) {
+        pushToast({
+          tone: "error",
+          title: "Failed to save image slots",
+          description: res.error.message,
+        });
+        return;
+      }
+
+      setSlotsDraft(res.data.imageSlotOverrides);
+      onSettingsUpdated(res.data);
+      pushToast({
+        tone: "success",
+        title: "Page image slots saved",
+        description: "Updated centralized photography across public pages.",
       });
     } finally {
       setSavingSlots(false);
     }
-  }
-
-  function handleResetSlot(key: ImageSlotKey) {
-    setSlotDraft((prev) => ({
-      ...prev,
-      [key]: {
-        imageUrl: IMAGE_SLOTS[key].defaultUrl,
-        altText: `${IMAGE_SLOTS[key].label} — Relax, Tehatta`,
-      },
-    }));
-  }
-
-  function openCreatePhoto() {
-    setEditingPhoto(null);
-    setPhotoFormError(null);
-    setPhotoForm({
-      title: "",
-      altText: "",
-      caption: "",
-      category: (filterCategory as GalleryCategory) || "FOOD",
-      imageUrl: "",
-      storageKey: "",
-      aspectRatio: "4:3",
-      width: null,
-      height: null,
-      isFeatured: false,
-      isActive: true,
-      displayOrder: String(meta.total + 1),
-    });
-    setModalOpen(true);
-  }
-
-  function openEditPhoto(photo: GalleryImageDTO) {
-    setEditingPhoto(photo);
-    setPhotoFormError(null);
-    setPhotoForm({
-      title: photo.title,
-      altText: photo.altText,
-      caption: photo.caption ?? "",
-      category: photo.category,
-      imageUrl: photo.imageUrl,
-      storageKey: photo.storageKey ?? "",
-      aspectRatio: photo.aspectRatio || "4:3",
-      width: photo.width,
-      height: photo.height,
-      isFeatured: photo.isFeatured,
-      isActive: photo.isActive,
-      displayOrder: String(photo.displayOrder),
-    });
-    setModalOpen(true);
-  }
-
-  async function handleSavePhoto(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    setPhotoFormError(null);
-
-    if (!photoForm.imageUrl.trim()) {
-      setPhotoFormError("Upload an image or enter an image URL.");
-      return;
-    }
-
-    const body = {
-      title: photoForm.title.trim(),
-      altText: photoForm.altText.trim(),
-      caption: photoForm.caption.trim() || null,
-      category: photoForm.category,
-      imageUrl: photoForm.imageUrl.trim(),
-      storageKey: photoForm.storageKey.trim() || null,
-      aspectRatio: photoForm.aspectRatio.trim() || "4:3",
-      width: photoForm.width,
-      height: photoForm.height,
-      isFeatured: photoForm.isFeatured,
-      isActive: photoForm.isActive,
-      displayOrder: Number(photoForm.displayOrder) || 0,
-    };
-
-    setSavingPhoto(true);
-    try {
-      if (editingPhoto) {
-        await adminFetch(`/api/gallery/${editingPhoto.id}`, {
-          method: "PATCH",
-          body: JSON.stringify(body),
-        });
-        showToast({ title: "Gallery photo updated", variant: "success" });
-      } else {
-        await adminFetch("/api/gallery", {
-          method: "POST",
-          body: JSON.stringify(body),
-        });
-        showToast({ title: "Gallery photo added", variant: "success" });
-      }
-      setModalOpen(false);
-      await loadGallery();
-    } catch (err) {
-      setPhotoFormError(
-        err instanceof AdminApiError ? err.message : "Failed to save gallery photo."
-      );
-    } finally {
-      setSavingPhoto(false);
-    }
-  }
-
-  async function handleDeletePhoto(photo: GalleryImageDTO) {
-    if (!window.confirm(`Delete "${photo.title}" from the gallery?`)) return;
-    try {
-      await adminFetch(`/api/gallery/${photo.id}`, { method: "DELETE" });
-      showToast({ title: `Deleted ${photo.title}`, variant: "success" });
-      await loadGallery();
-    } catch (err) {
-      showToast({
-        title: "Delete failed",
-        description: err instanceof AdminApiError ? err.message : "Delete failed.",
-        variant: "error",
-      });
-    }
-  }
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-serif text-2xl font-bold text-[#4A3728]">
-            Gallery &amp; Centralized 11-Slot Image Manager
-          </h2>
-          <p className="text-sm text-[#5C534B]">
-            Swap homepage/section hero visuals across 11 locked aspect-ratio slots or manage the 9-category gallery.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md border border-[#D5C8B6] bg-[#FAF6F0] p-1">
-            <button
-              type="button"
-              onClick={() => setSubTab("slots")}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded px-3.5 text-sm font-medium transition-colors cursor-pointer ${
-                subTab === "slots"
-                  ? "bg-[#4A3728] text-[#FAF6F0]"
-                  : "text-[#4A3728] hover:bg-[#E6DDD0]"
-              }`}
-            >
-              <Layers className="h-4 w-4" aria-hidden="true" />
-              11 Image Slots
-            </button>
-            <button
-              type="button"
-              onClick={() => setSubTab("gallery")}
-              className={`inline-flex min-h-[40px] items-center gap-1.5 rounded px-3.5 text-sm font-medium transition-colors cursor-pointer ${
-                subTab === "gallery"
-                  ? "bg-[#4A3728] text-[#FAF6F0]"
-                  : "text-[#4A3728] hover:bg-[#E6DDD0]"
-              }`}
-            >
-              <ImageIcon className="h-4 w-4" aria-hidden="true" />
-              Gallery ({meta.total})
-            </button>
+      <Card tone="warm">
+        <CardHeader className="space-y-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="text-2xl text-[#4A3728]">
+                Gallery &amp; Centralized Image Slots
+              </CardTitle>
+              <CardDescription>
+                Upload photography locally (or Cloudinary when configured) and
+                assign photos to the 9 gallery categories or specific page slots.
+              </CardDescription>
+            </div>
+            {subTab === "gallery" ? (
+              <Button
+                variant="primary"
+                size="sm"
+                leftIcon={<Plus className="h-4 w-4" aria-hidden="true" />}
+                onClick={openCreate}
+              >
+                Add Gallery Photo
+              </Button>
+            ) : null}
           </div>
 
-          {subTab === "slots" ? (
+          <div className="flex flex-wrap gap-2">
             <Button
-              variant="primary"
-              isLoading={savingSlots}
-              onClick={() => void saveImageSlots(slotDraft, "Saved all 11 image slots")}
+              variant={subTab === "gallery" ? "secondary" : "outline"}
+              size="sm"
+              onClick={() => setSubTab("gallery")}
             >
-              <Save className="h-4 w-4" aria-hidden="true" />
-              Save All Slots
+              Gallery Photos ({galleryImages.length})
             </Button>
-          ) : (
-            <Button variant="primary" onClick={openCreatePhoto}>
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              Add Gallery Photo
+            <Button
+              variant={subTab === "slots" ? "secondary" : "outline"}
+              size="sm"
+              onClick={() => setSubTab("slots")}
+            >
+              Website Image Slots ({IMAGE_SLOT_LIST.length})
             </Button>
-          )}
-        </div>
-      </div>
-
-      {subTab === "slots" && (
-        <>
-          {slotsError && (
-            <ErrorState
-              description={slotsError}
-              action={
-                <Button variant="outline" onClick={() => void loadSlots()}>
-                  Retry
-                </Button>
-              }
-            />
-          )}
-
-          {slotsLoading ? (
-            <div className="grid gap-4 md:grid-cols-2">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-56 w-full rounded-lg" />
-              ))}
-            </div>
-          ) : (
-            <div className="grid gap-5 lg:grid-cols-2">
-              {IMAGE_SLOT_KEYS.map((key) => {
-                const def = IMAGE_SLOTS[key];
-                const entry = slotDraft[key];
-                const isPlaceholder = entry.imageUrl.startsWith("/placeholders/");
-
-                return (
-                  <Card key={key} elevated>
-                    <CardHeader className="pb-3">
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div>
-                          <CardTitle className="text-lg">{def.label}</CardTitle>
-                          <p className="text-xs text-[#5C534B]">
-                            Slot key: <code>{key}</code> · Usage: {def.usage}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <Badge variant="outline">{def.aspectRatio}</Badge>
-                          <Badge variant={isPlaceholder ? "default" : "sage"}>
-                            {isPlaceholder ? "Placeholder" : "Custom Photo"}
-                          </Badge>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent className="space-y-3">
-                      <ImageUploadField
-                        label="Slot Image"
-                        slotKey={key}
-                        aspectRatio={def.aspectRatio}
-                        value={entry.imageUrl}
-                        allowClear={false}
-                        onChange={(url) => {
-                          const next: SlotDraft = {
-                            ...slotDraft,
-                            [key]: {
-                              ...slotDraft[key],
-                              imageUrl: url || def.defaultUrl,
-                            },
-                          };
-                          setSlotDraft(next);
-                        }}
-                      />
-
-                      <Input
-                        label="Accessible Alt Text"
-                        value={entry.altText}
-                        onChange={(e) =>
-                          setSlotDraft((prev) => ({
-                            ...prev,
-                            [key]: { ...prev[key], altText: e.target.value },
-                          }))
-                        }
-                      />
-
-                      <div className="flex flex-wrap justify-between gap-2 pt-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => handleResetSlot(key)}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                          Reset Placeholder
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          isLoading={savingSlots}
-                          onClick={() =>
-                            void saveImageSlots(slotDraft, `Saved "${def.label}" slot`)
-                          }
-                        >
-                          <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                          Save Slot
-                        </Button>
-                      </div>
-                    </CardContent>
-                  </Card>
-                );
-              })}
-            </div>
-          )}
-        </>
-      )}
-
-      {subTab === "gallery" && (
-        <>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <Select
-              label="Filter by Gallery Category"
-              value={filterCategory}
-              onChange={(e) => {
-                setFilterCategory(e.target.value);
-                setPage(1);
-              }}
-              options={[
-                { value: "", label: "All 9 categories" },
-                ...GALLERY_CATEGORY_OPTIONS,
-              ]}
-              wrapperClassName="w-full sm:w-64"
-            />
           </div>
 
-          {galleryError && (
-            <ErrorState
-              description={galleryError}
-              action={
-                <Button variant="outline" onClick={() => void loadGallery()}>
-                  Retry
-                </Button>
-              }
-            />
-          )}
-
-          {galleryLoading ? (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-64 w-full rounded-lg" />
-              ))}
+          {subTab === "gallery" ? (
+            <div className="max-w-xs">
+              <Select
+                aria-label="Filter gallery by category"
+                value={categoryFilter}
+                options={[
+                  { value: "ALL", label: "All 9 Categories" },
+                  ...GALLERY_CATEGORY_OPTIONS,
+                ]}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+              />
             </div>
-          ) : photos.length === 0 ? (
-            <EmptyState
-              title="No gallery photos in this category"
-              description="Upload a photo to showcase Relax spaces and dishes."
-              action={
-                <Button variant="primary" onClick={openCreatePhoto}>
-                  Add Gallery Photo
-                </Button>
-              }
-            />
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {photos.map((photo) => (
-                <Card key={photo.id} elevated className="overflow-hidden">
-                  <SlotImage
-                    src={photo.imageUrl}
-                    alt={photo.altText}
-                    aspectRatio={
-                      photo.aspectRatio === "16:10" ||
-                      photo.aspectRatio === "16:9" ||
-                      photo.aspectRatio === "1:1"
-                        ? photo.aspectRatio
-                        : "4:3"
-                    }
-                  />
-                  <CardContent className="space-y-2.5 pt-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="font-serif text-lg font-bold text-[#4A3728]">
-                          {photo.title}
-                        </h3>
-                        <p className="text-xs text-[#5C534B]">
-                          {formatEnumLabel(photo.category)} · Order {photo.displayOrder}
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap gap-1">
-                        <Badge variant={photo.isActive ? "sage" : "cancelled"}>
-                          {photo.isActive ? "Active" : "Hidden"}
-                        </Badge>
-                        {photo.isFeatured && (
-                          <Badge variant="mocha">
-                            <Star className="h-3 w-3" aria-hidden="true" />
-                            Featured
-                          </Badge>
-                        )}
+          ) : null}
+        </CardHeader>
+
+        <CardContent>
+          {subTab === "gallery" ? (
+            filteredGallery.length === 0 ? (
+              <EmptyState
+                title="No gallery photos in this category"
+                description="Upload a photo or select a Relax placeholder to populate the gallery."
+                actionLabel="Add Gallery Photo"
+                onAction={openCreate}
+              />
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                {filteredGallery.map((img) => (
+                  <div
+                    key={img.id}
+                    className="flex flex-col justify-between overflow-hidden rounded-xl border border-[#4A3728]/15 bg-[#F5EFE6]/70"
+                  >
+                    <div>
+                      <SlotImage
+                        src={img.imageUrl}
+                        alt={img.altText}
+                        aspectRatio={
+                          img.aspectRatio === "16:9" ||
+                          img.aspectRatio === "3:2" ||
+                          img.aspectRatio === "1:1"
+                            ? img.aspectRatio
+                            : "4:3"
+                        }
+                        roundedClassName="rounded-none"
+                      />
+                      <div className="space-y-1.5 p-4">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="oat">{img.category.replace("_", " ")}</Badge>
+                          <Badge variant="outline">{img.storageProvider}</Badge>
+                          {img.isFeatured ? <Badge variant="rust">Featured</Badge> : null}
+                          {!img.isPublished ? (
+                            <Badge variant="outline">Draft</Badge>
+                          ) : null}
+                        </div>
+                        <h4 className="font-serif text-lg font-semibold text-[#4A3728]">
+                          {img.title}
+                        </h4>
+                        {img.caption ? (
+                          <p className="line-clamp-2 text-xs text-[#2A2A2A]/80">
+                            {img.caption}
+                          </p>
+                        ) : null}
                       </div>
                     </div>
 
-                    {photo.caption && (
-                      <p className="line-clamp-2 text-xs text-[#5C534B]">
-                        {photo.caption}
-                      </p>
-                    )}
-
-                    <div className="flex flex-wrap gap-2 pt-1">
+                    <div className="flex items-center justify-end gap-2 border-t border-[#4A3728]/10 px-4 py-3">
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => openEditPhoto(photo)}
+                        leftIcon={<Pencil className="h-3.5 w-3.5" aria-hidden="true" />}
+                        onClick={() => openEdit(img)}
                       >
-                        <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
                         Edit
                       </Button>
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => void handleDeletePhoto(photo)}
-                        className="text-[#8B3D33] hover:bg-[#F8EAE8]"
+                        loading={busyId === img.id}
+                        leftIcon={
+                          <Trash2 className="h-3.5 w-3.5 text-[#A44A3F]" aria-hidden="true" />
+                        }
+                        onClick={() => handleDeleteGallery(img)}
+                        aria-label={`Delete ${img.title}`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                         Delete
                       </Button>
                     </div>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            <form onSubmit={handleSaveSlots} className="space-y-6">
+              <div className="grid gap-5 lg:grid-cols-2">
+                {IMAGE_SLOT_LIST.map((def) => {
+                  const override = slotsDraft[def.key] ?? {};
+                  return (
+                    <div
+                      key={def.key}
+                      className="space-y-3 rounded-xl border border-[#4A3728]/15 bg-[#F5EFE6]/60 p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <p className="font-serif text-lg font-semibold text-[#4A3728]">
+                            {def.label}
+                          </p>
+                          <p className="text-xs text-[#2A2A2A]/70">
+                            Section: {def.section} • Key:{" "}
+                            <code className="font-mono">{def.key}</code>
+                          </p>
+                        </div>
+                        <Badge variant="oat">{def.aspectRatio}</Badge>
+                      </div>
+
+                      <ImageUploadField
+                        label="Override Photo"
+                        value={override.url ?? ""}
+                        alt={override.alt || def.defaultAlt}
+                        slotKey={def.key}
+                        aspectRatio={def.aspectRatio}
+                        hint={`Default: ${def.defaultUrl}`}
+                        onChange={(nextUrl) =>
+                          setSlotsDraft((prev) => ({
+                            ...prev,
+                            [def.key]: {
+                              ...prev[def.key],
+                              url: nextUrl || null,
+                            },
+                          }))
+                        }
+                      />
+
+                      <Input
+                        label="Custom Alt Text (Optional)"
+                        placeholder={def.defaultAlt}
+                        value={override.alt ?? ""}
+                        onChange={(e) =>
+                          setSlotsDraft((prev) => ({
+                            ...prev,
+                            [def.key]: {
+                              ...prev[def.key],
+                              alt: e.target.value || null,
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex justify-end border-t border-[#4A3728]/12 pt-4">
+                <Button type="submit" variant="primary" size="lg" loading={savingSlots}>
+                  Save All Page Image Slots
+                </Button>
+              </div>
+            </form>
           )}
+        </CardContent>
+      </Card>
 
-          <Pagination
-            currentPage={meta.page}
-            totalPages={meta.totalPages}
-            onPageChange={setPage}
-          />
-        </>
-      )}
-
-      {/* Gallery Create/Edit Modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={editingPhoto ? `Edit Photo: ${editingPhoto.title}` : "Add Gallery Photo"}
-        maxWidthClass="max-w-2xl"
+        title={editingId ? "Edit Gallery Photo" : "Add Gallery Photo"}
+        size="lg"
       >
-        <form onSubmit={handleSavePhoto} className="space-y-4">
-          {photoFormError && (
-            <p role="alert" className="rounded-md border border-[#A44A3F] bg-[#F8EAE8] p-3 text-sm text-[#8B3D33]">
-              {photoFormError}
-            </p>
-          )}
-
+        <form onSubmit={handleSaveGallery} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <Input
               label="Photo Title"
               required
-              value={photoForm.title}
-              onChange={(e) =>
-                setPhotoForm((f) => ({ ...f, title: e.target.value }))
-              }
+              value={form.title}
+              onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
             />
             <Select
               label="Gallery Category"
-              value={photoForm.category}
+              value={form.category}
+              options={GALLERY_CATEGORY_OPTIONS}
               onChange={(e) =>
-                setPhotoForm((f) => ({
-                  ...f,
+                setForm((prev) => ({
+                  ...prev,
                   category: e.target.value as GalleryCategory,
                 }))
-              }
-              options={GALLERY_CATEGORY_OPTIONS}
-            />
-          </div>
-
-          <Input
-            label="Accessible Alt Text"
-            required
-            value={photoForm.altText}
-            onChange={(e) =>
-              setPhotoForm((f) => ({ ...f, altText: e.target.value }))
-            }
-          />
-
-          <Input
-            label="Caption (optional)"
-            value={photoForm.caption}
-            onChange={(e) =>
-              setPhotoForm((f) => ({ ...f, caption: e.target.value }))
-            }
-          />
-
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Select
-              label="Aspect Ratio"
-              value={photoForm.aspectRatio}
-              onChange={(e) =>
-                setPhotoForm((f) => ({ ...f, aspectRatio: e.target.value }))
-              }
-              options={[
-                { value: "4:3", label: "4:3 (Standard)" },
-                { value: "16:10", label: "16:10 (Wide Outdoor)" },
-                { value: "16:9", label: "16:9 (Widescreen)" },
-                { value: "1:1", label: "1:1 (Square)" },
-              ]}
-            />
-            <Input
-              type="number"
-              min="0"
-              label="Display Order"
-              value={photoForm.displayOrder}
-              onChange={(e) =>
-                setPhotoForm((f) => ({ ...f, displayOrder: e.target.value }))
               }
             />
           </div>
 
           <ImageUploadField
-            label="Gallery Image"
-            slotKey="gallery"
-            required
+            label="Photo File / Source"
+            value={form.imageUrl}
+            alt={form.altText || form.title || "Gallery photo"}
+            slotKey={form.slotKey || "gallery_interiors"}
             allowClear={false}
-            value={photoForm.imageUrl}
-            onChange={(url, uploadMeta) =>
-              setPhotoForm((f) => ({
-                ...f,
-                imageUrl: url,
-                ...(uploadMeta
-                  ? {
-                      storageKey: uploadMeta.storageKey,
-                      width: uploadMeta.width,
-                      height: uploadMeta.height,
-                    }
-                  : {}),
+            onChange={(nextUrl, meta) =>
+              setForm((prev) => ({
+                ...prev,
+                imageUrl: nextUrl || "/placeholders/gallery.svg",
+                storageProvider: meta?.storageProvider ?? prev.storageProvider,
+                storageKey: meta?.storageKey ?? null,
               }))
             }
           />
 
-          <div className="flex flex-wrap gap-4">
-            <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#2A2A2A] cursor-pointer">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="Accessible Alt Text"
+              required
+              value={form.altText}
+              onChange={(e) =>
+                setForm((prev) => ({ ...prev, altText: e.target.value }))
+              }
+            />
+            <Input
+              label="Caption (Optional)"
+              value={form.caption}
+              onChange={(e) =>
+                setForm((prev) => ({ ...prev, caption: e.target.value }))
+              }
+            />
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Select
+              label="Aspect Ratio"
+              value={form.aspectRatio}
+              options={ASPECT_RATIO_OPTIONS}
+              onChange={(e) =>
+                setForm((prev) => ({ ...prev, aspectRatio: e.target.value }))
+              }
+            />
+            <Input
+              label="Slot Key (Optional)"
+              placeholder="gallery_interiors"
+              value={form.slotKey}
+              onChange={(e) =>
+                setForm((prev) => ({ ...prev, slotKey: e.target.value }))
+              }
+            />
+            <Input
+              label="Display Order"
+              type="number"
+              min="0"
+              value={form.displayOrder}
+              onChange={(e) =>
+                setForm((prev) => ({ ...prev, displayOrder: e.target.value }))
+              }
+            />
+          </div>
+
+          <div className="flex flex-wrap gap-6 rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4">
+            <label className="flex items-center gap-2.5 text-sm text-[#4A3728]">
               <input
                 type="checkbox"
-                checked={photoForm.isActive}
+                checked={form.isPublished}
                 onChange={(e) =>
-                  setPhotoForm((f) => ({ ...f, isActive: e.target.checked }))
+                  setForm((prev) => ({ ...prev, isPublished: e.target.checked }))
                 }
                 className="h-4 w-4 accent-[#A44A3F]"
               />
-              Visible on public gallery
+              <span>Published in Public Gallery</span>
             </label>
-            <label className="inline-flex min-h-[40px] items-center gap-2 text-sm text-[#2A2A2A] cursor-pointer">
+            <label className="flex items-center gap-2.5 text-sm text-[#4A3728]">
               <input
                 type="checkbox"
-                checked={photoForm.isFeatured}
+                checked={form.isFeatured}
                 onChange={(e) =>
-                  setPhotoForm((f) => ({ ...f, isFeatured: e.target.checked }))
+                  setForm((prev) => ({ ...prev, isFeatured: e.target.checked }))
                 }
                 className="h-4 w-4 accent-[#A44A3F]"
               />
-              Featured highlight
+              <span>Featured on Homepage Preview</span>
             </label>
           </div>
 
-          <div className="flex justify-end gap-2 border-t border-[#E6DDD0] pt-4">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setModalOpen(false)}
-            >
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={() => setModalOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" isLoading={savingPhoto}>
-              {editingPhoto ? "Save Photo" : "Add Photo"}
+            <Button type="submit" variant="primary" loading={saving}>
+              {editingId ? "Save Photo" : "Add Photo"}
             </Button>
           </div>
         </form>

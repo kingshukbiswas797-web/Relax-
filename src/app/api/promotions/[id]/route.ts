@@ -1,17 +1,20 @@
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { requireAdminSession } from "@/lib/auth";
+import { AppError, handleRouteError, notFound, ok } from "@/lib/api-response";
+import { requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { promotionUpdateSchema } from "@/lib/validators";
+import { updatePromotionSchema } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
-export async function PATCH(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
+export async function PATCH(req: Request, context: RouteContext) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    const { id } = await params;
+    await requireAuth(req);
+    const { id } = await context.params;
+    const body = await req.json();
+    const parsed = updatePromotionSchema.parse(body);
 
     const existing = await prisma.promotion.findUnique({
       where: { id },
@@ -19,72 +22,57 @@ export async function PATCH(
     });
 
     if (!existing) {
-      throw new AppError("NOT_FOUND", "Promotion not found", 404);
+      return notFound("Promotion was not found");
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
-
-    const parsed = promotionUpdateSchema.parse(rawBody);
-
-    const nextStartsAt =
+    const effectiveStartsAt =
       parsed.startsAt !== undefined ? parsed.startsAt : existing.startsAt;
-    const nextEndsAt = parsed.endsAt !== undefined ? parsed.endsAt : existing.endsAt;
+    const effectiveEndsAt =
+      parsed.endsAt !== undefined ? parsed.endsAt : existing.endsAt;
 
-    if (nextStartsAt && nextEndsAt && nextEndsAt < nextStartsAt) {
+    if (
+      effectiveStartsAt &&
+      effectiveEndsAt &&
+      effectiveEndsAt < effectiveStartsAt
+    ) {
       throw new AppError(
-        "INVALID_DATE_RANGE",
-        "Promotion end date must be on or after start date",
-        400
+        400,
+        "VALIDATION_ERROR",
+        "Promotion end date must be on or after the start date."
       );
     }
 
     const updated = await prisma.promotion.update({
-      where: { id },
-      data: {
-        ...(parsed.title !== undefined ? { title: parsed.title } : {}),
-        ...(parsed.slug !== undefined ? { slug: parsed.slug } : {}),
-        ...(parsed.subtitle !== undefined ? { subtitle: parsed.subtitle } : {}),
-        ...(parsed.description !== undefined ? { description: parsed.description } : {}),
-        ...(parsed.badgeText !== undefined ? { badgeText: parsed.badgeText } : {}),
-        ...(parsed.promotionType !== undefined
-          ? { promotionType: parsed.promotionType }
-          : {}),
-        ...(parsed.imageUrl !== undefined ? { imageUrl: parsed.imageUrl } : {}),
-        ...(parsed.ctaLabel !== undefined ? { ctaLabel: parsed.ctaLabel } : {}),
-        ...(parsed.ctaHref !== undefined ? { ctaHref: parsed.ctaHref } : {}),
-        ...(parsed.startsAt !== undefined ? { startsAt: parsed.startsAt } : {}),
-        ...(parsed.endsAt !== undefined ? { endsAt: parsed.endsAt } : {}),
-        ...(parsed.isActive !== undefined ? { isActive: parsed.isActive } : {}),
-        ...(parsed.isFeatured !== undefined ? { isFeatured: parsed.isFeatured } : {}),
-        ...(parsed.displayOrder !== undefined ? { displayOrder: parsed.displayOrder } : {}),
-      },
+      where: { id: existing.id },
+      data: parsed,
     });
 
-    return apiOk(updated);
-  } catch (err) {
-    return handleApiError(err);
+    return ok(updated);
+  } catch (error) {
+    return handleRouteError(error, "PATCH /api/promotions/[id]");
   }
 }
 
-export async function DELETE(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(req: Request, context: RouteContext) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    const { id } = await params;
+    await requireAuth(req);
+    const { id } = await context.params;
 
-    await prisma.promotion.delete({
+    const existing = await prisma.promotion.findUnique({
       where: { id },
+      select: { id: true },
     });
 
-    return apiOk({ deleted: true, id });
-  } catch (err) {
-    return handleApiError(err);
+    if (!existing) {
+      return notFound("Promotion was not found");
+    }
+
+    await prisma.promotion.delete({
+      where: { id: existing.id },
+    });
+
+    return ok({ id: existing.id, deleted: true });
+  } catch (error) {
+    return handleRouteError(error, "DELETE /api/promotions/[id]");
   }
 }

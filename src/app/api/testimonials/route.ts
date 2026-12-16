@@ -1,133 +1,178 @@
 import type { Prisma } from "@prisma/client";
-import { AppError, apiError, apiOk, handleApiError } from "@/lib/api-response";
-import { getOptionalAdminSession } from "@/lib/auth";
+import { NextRequest } from "next/server";
+import {
+  AppError,
+  created,
+  handleRouteError,
+  ok,
+  rateLimited,
+} from "@/lib/api-response";
+import { getOptionalRequestAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { checkFormRateLimit, rateLimitHeaders } from "@/lib/rate-limit";
-import { testimonialCreateSchema, testimonialQuerySchema } from "@/lib/validators";
+import { getRateLimitConfig } from "@/lib/env";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
+import { createTestimonialSchema, testimonialQuerySchema } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
-export async function GET(req: Request) {
+async function getApprovedStats() {
+  const grouped = await prisma.testimonial.groupBy({
+    by: ["rating"],
+    where: { status: "APPROVED" },
+    _count: { _all: true },
+  });
+
+  const breakdown: Record<1 | 2 | 3 | 4 | 5, number> = {
+    1: 0,
+    2: 0,
+    3: 0,
+    4: 0,
+    5: 0,
+  };
+
+  let totalApproved = 0;
+  let weightedSum = 0;
+
+  for (const row of grouped) {
+    const count = row._count._all;
+    if (row.rating >= 1 && row.rating <= 5) {
+      const key = row.rating as 1 | 2 | 3 | 4 | 5;
+      breakdown[key] = count;
+      totalApproved += count;
+      weightedSum += row.rating * count;
+    }
+  }
+
+  return {
+    totalApproved,
+    averageRating:
+      totalApproved === 0
+        ? null
+        : Number((weightedSum / totalApproved).toFixed(2)),
+    breakdown,
+  };
+}
+
+export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const rawParams: Record<string, string> = {};
-    searchParams.forEach((value, key) => {
-      rawParams[key] = value;
+    const sp = req.nextUrl.searchParams;
+    const query = testimonialQuerySchema.parse({
+      page: sp.get("page") ?? undefined,
+      pageSize: sp.get("pageSize") ?? undefined,
+      status: sp.get("status") ?? undefined,
+      featured: sp.get("featured") ?? undefined,
     });
 
-    const query = testimonialQuerySchema.parse(rawParams);
+    const admin = await getOptionalRequestAdmin(req);
 
-    const wantsAdminModeration =
-      query.scope === "all" || query.status !== undefined;
-
-    let isAdminAuthorized = false;
-    if (wantsAdminModeration) {
-      const session = await getOptionalAdminSession(req);
-      isAdminAuthorized = Boolean(session);
+    if (query.status !== undefined && query.status !== "APPROVED" && !admin) {
+      throw new AppError(
+        401,
+        "UNAUTHORIZED",
+        "Authentication required to query non-approved testimonials"
+      );
     }
 
     const where: Prisma.TestimonialWhereInput = {};
-
-    if (isAdminAuthorized) {
-      if (query.status) {
-        where.status = query.status;
-      }
-      // If scope=all and no status filter, return all statuses
-    } else {
+    if (!admin) {
       where.status = "APPROVED";
+    } else if (query.status && query.status !== "ALL") {
+      where.status = query.status;
     }
 
     if (query.featured !== undefined) {
-      where.isFeatured = query.featured === "true";
+      where.isFeatured = query.featured;
     }
 
-    const skip = (query.page - 1) * query.limit;
+    const skip = (query.page - 1) * query.pageSize;
 
-    const select: Prisma.TestimonialSelect = isAdminAuthorized
-      ? {
-          id: true,
-          guestName: true,
-          guestLocation: true,
-          visitContext: true,
-          rating: true,
-          comment: true,
-          status: true,
-          isFeatured: true,
-          userId: true,
-          moderatedByAdminId: true,
-          moderatedAt: true,
-          moderatorNotes: true,
-          createdAt: true,
-          updatedAt: true,
-        }
-      : {
-          id: true,
-          guestName: true,
-          guestLocation: true,
-          visitContext: true,
-          rating: true,
-          comment: true,
-          status: true,
-          isFeatured: true,
-          createdAt: true,
-          updatedAt: true,
-        };
-
-    const [items, total] = await Promise.all([
+    const [items, total, stats] = await Promise.all([
       prisma.testimonial.findMany({
         where,
         orderBy: [{ isFeatured: "desc" }, { createdAt: "desc" }],
         skip,
-        take: query.limit,
-        select,
+        take: query.pageSize,
+        select: admin
+          ? {
+              id: true,
+              guestName: true,
+              guestLocation: true,
+              visitContext: true,
+              rating: true,
+              title: true,
+              comment: true,
+              status: true,
+              isFeatured: true,
+              moderationNotes: true,
+              moderatedById: true,
+              moderatedAt: true,
+              createdAt: true,
+              updatedAt: true,
+              moderatedBy: {
+                select: {
+                  id: true,
+                  name: true,
+                  email: true,
+                },
+              },
+            }
+          : {
+              id: true,
+              guestName: true,
+              guestLocation: true,
+              visitContext: true,
+              rating: true,
+              title: true,
+              comment: true,
+              status: true,
+              isFeatured: true,
+              createdAt: true,
+              updatedAt: true,
+            },
       }),
       prisma.testimonial.count({ where }),
+      getApprovedStats(),
     ]);
 
-    return apiOk(items, {
+    return ok(items, {
       page: query.page,
-      limit: query.limit,
+      pageSize: query.pageSize,
       total,
-      totalPages: Math.ceil(total / query.limit),
+      totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
+      stats,
     });
-  } catch (err) {
-    return handleApiError(err);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/testimonials");
   }
 }
 
 export async function POST(req: Request) {
   try {
-    const rateLimit = checkFormRateLimit(req, "testimonials");
-    const rlHeaders = rateLimitHeaders(rateLimit);
-
-    if (!rateLimit.allowed) {
-      return apiError(
-        "RATE_LIMITED",
-        "Too many review submissions. Please try again later.",
-        429,
-        undefined,
-        rlHeaders
-      );
+    const clientIp = getClientIp(req);
+    const { formMax, windowMs } = getRateLimitConfig();
+    const rl = checkRateLimit("testimonial", clientIp, formMax, windowMs);
+    if (!rl.allowed) {
+      return rateLimited(rl.retryAfterSeconds);
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
+    const body = await req.json();
+    const parsed = createTestimonialSchema.parse(body);
 
-    const parsed = testimonialCreateSchema.parse(rawBody);
-
-    const created = await prisma.testimonial.create({
+    const testimonial = await prisma.testimonial.create({
       data: {
+        userId: null,
         guestName: parsed.guestName,
         guestLocation: parsed.guestLocation ?? null,
         visitContext: parsed.visitContext ?? null,
-        rating: parsed.rating ?? null,
+        rating: parsed.rating,
+        title: parsed.title ?? null,
         comment: parsed.comment,
         status: "PENDING",
         isFeatured: false,
+        moderationNotes: null,
+        moderatedById: null,
+        moderatedAt: null,
+        ipAddress: clientIp || null,
       },
       select: {
         id: true,
@@ -135,6 +180,7 @@ export async function POST(req: Request) {
         guestLocation: true,
         visitContext: true,
         rating: true,
+        title: true,
         comment: true,
         status: true,
         isFeatured: true,
@@ -142,8 +188,8 @@ export async function POST(req: Request) {
       },
     });
 
-    return apiOk(created, undefined, 201, rlHeaders);
-  } catch (err) {
-    return handleApiError(err);
+    return created(testimonial);
+  } catch (error) {
+    return handleRouteError(error, "POST /api/testimonials");
   }
 }

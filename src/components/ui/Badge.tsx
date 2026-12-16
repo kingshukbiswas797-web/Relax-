@@ -1,56 +1,65 @@
 import * as React from "react";
 
 export type BadgeVariant =
-  | "default"
   | "mocha"
   | "rust"
   | "sage"
+  | "oat"
   | "outline"
   | "veg"
-  | "nonVeg"
-  | "vegan"
+  | "nonveg"
   | "egg"
-  | "pending"
-  | "confirmed"
-  | "cancelled";
+  | "vegan";
 
 export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
   variant?: BadgeVariant;
 }
 
-const BADGE_CLASSES: Record<BadgeVariant, string> = {
-  default: "bg-[#E6DDD0] text-[#4A3728] border-[#D5C8B6]",
-  mocha: "bg-[#4A3728] text-[#FAF6F0] border-[#4A3728]",
-  rust: "bg-[#A44A3F] text-[#FAF6F0] border-[#A44A3F]",
-  sage: "bg-[#E8EDE4] text-[#4B5941] border-[#C8D3BE]",
-  outline: "bg-transparent text-[#4A3728] border-[#4A3728]/35",
-  veg: "bg-[#E8EDE4] text-[#3E5232] border-[#B6C7A8]",
-  nonVeg: "bg-[#F8EAE8] text-[#8B3D33] border-[#E0B7B1]",
-  vegan: "bg-[#E5EFE6] text-[#35553A] border-[#AEC9B3]",
-  egg: "bg-[#F6EEDF] text-[#6B4A1B] border-[#DFCAA2]",
-  pending: "bg-[#F6EEDF] text-[#6B4A1B] border-[#DFCAA2]",
-  confirmed: "bg-[#E8EDE4] text-[#3E5232] border-[#B6C7A8]",
-  cancelled: "bg-[#F8EAE8] text-[#8B3D33] border-[#E0B7B1]",
+const VARIANT_CLASSES: Record<BadgeVariant, string> = {
+  mocha: "bg-[#4A3728] text-[#F5EFE6] border border-[#4A3728]",
+  rust: "bg-[#A44A3F] text-[#F5EFE6] border border-[#A44A3F]",
+  sage: "bg-[#7B8B6F]/18 text-[#2A2A2A] border border-[#7B8B6F]/55",
+  oat: "bg-[#EDE4D7] text-[#4A3728] border border-[#4A3728]/20",
+  outline: "bg-transparent text-[#4A3728] border border-[#4A3728]/35",
+  veg: "bg-[#7B8B6F]/18 text-[#2A2A2A] border border-[#7B8B6F]/60",
+  nonveg: "bg-[#A44A3F]/14 text-[#4A3728] border border-[#A44A3F]/45",
+  egg: "bg-[#4A3728]/12 text-[#2A2A2A] border border-[#4A3728]/35",
+  vegan: "bg-[#7B8B6F]/22 text-[#2A2A2A] border border-[#7B8B6F]/65",
+};
+
+const DOT_COLORS: Partial<Record<BadgeVariant, string>> = {
+  veg: "bg-[#7B8B6F]",
+  nonveg: "bg-[#A44A3F]",
+  egg: "bg-[#4A3728]",
+  vegan: "bg-[#7B8B6F]",
 };
 
 export function Badge({
-  variant = "default",
+  variant = "oat",
   className = "",
   children,
   ...props
 }: BadgeProps) {
+  const dotColor = DOT_COLORS[variant];
+
   return (
     <span
       className={[
-        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium leading-5 whitespace-nowrap",
-        BADGE_CLASSES[variant],
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium leading-5",
+        VARIANT_CLASSES[variant],
         className,
       ]
         .filter(Boolean)
         .join(" ")}
       {...props}
     >
-      {children}
+      {dotColor ? (
+        <span
+          aria-hidden="true"
+          className={`h-2 w-2 shrink-0 rounded-full ${dotColor}`}
+        />
+      ) : null}
+      <span>{children}</span>
     </span>
   );
 }

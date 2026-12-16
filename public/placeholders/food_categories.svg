@@ -1,27 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" fill="none" role="img" aria-labelledby="food-title food-desc">
-  <title id="food-title">Restaurant Menu Categories — Placeholder Illustration</title>
-  <desc id="food-desc">Artisanal tabletop spread with ceramic serving plates, clay tandoor flatbreads, and spice bowls.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-label="Multi-cuisine food category placeholder">
   <rect width="1200" height="900" fill="#F5EFE6" />
-  <rect x="85" y="85" width="1030" height="730" rx="18" fill="#FAF6F0" stroke="#4A3728" stroke-width="3" />
-
-  <!-- Large central ceramic platter -->
-  <circle cx="600" cy="450" r="225" fill="#E6DDD0" stroke="#4A3728" stroke-width="3" />
-  <circle cx="600" cy="450" r="185" fill="#FAF6F0" stroke="#C9B9A4" stroke-width="2" />
-
-  <!-- Tandoor skewers & naan accents inside platter -->
-  <line x1="485" y1="365" x2="715" y2="535" stroke="#4A3728" stroke-width="5" stroke-linecap="round" />
-  <circle cx="535" cy="402" r="22" fill="#A44A3F" />
-  <circle cx="595" cy="446" r="22" fill="#D4B483" />
-  <circle cx="655" cy="490" r="22" fill="#A44A3F" />
-
-  <!-- Smaller bowls & herb garnish -->
-  <circle cx="290" cy="285" r="88" fill="#EFE4D4" stroke="#4A3728" stroke-width="2.5" />
-  <circle cx="290" cy="285" r="64" fill="#A44A3F" fill-opacity="0.85" />
-  <circle cx="910" cy="285" r="88" fill="#EFE4D4" stroke="#4A3728" stroke-width="2.5" />
-  <circle cx="910" cy="285" r="64" fill="#7B8B6F" fill-opacity="0.88" />
-
-  <circle cx="290" cy="635" r="78" fill="#EFE4D4" stroke="#4A3728" stroke-width="2.5" />
-  <ellipse cx="290" cy="635" rx="48" ry="34" fill="#D4B483" />
-  <circle cx="910" cy="635" r="78" fill="#EFE4D4" stroke="#4A3728" stroke-width="2.5" />
-  <circle cx="910" cy="635" r="52" fill="#4A3728" fill-opacity="0.85" />
+  <rect x="40" y="40" width="1120" height="820" fill="none" stroke="#4A3728" stroke-opacity="0.22" stroke-width="2" />
+  <circle cx="600" cy="400" r="175" fill="#4A3728" fill-opacity="0.07" stroke="#4A3728" stroke-width="3" />
+  <circle cx="600" cy="400" r="115" fill="none" stroke="#7B8B6F" stroke-width="2.5" />
+  <circle cx="600" cy="400" r="24" fill="#A44A3F" fill-opacity="0.32" />
+  <text x="600" y="700" text-anchor="middle" font-family="Georgia, serif" font-size="38" fill="#4A3728" letter-spacing="3">MULTI-CUISINE KITCHEN</text>
+  <text x="600" y="745" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#2A2A2A" fill-opacity="0.72">INDIAN · TANDOOR · CHINESE · PIZZA · BURGERS</text>
 </svg>

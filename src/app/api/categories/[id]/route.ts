@@ -1,52 +1,61 @@
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { requireAdminSession } from "@/lib/auth";
+import { NextRequest } from "next/server";
+import {
+  AppError,
+  conflict,
+  handleRouteError,
+  notFound,
+  ok,
+} from "@/lib/api-response";
+import { getOptionalRequestAdmin, requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { menuCategoryUpdateSchema } from "@/lib/validators";
+import { optionalBooleanQuerySchema, updateMenuCategorySchema } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
-export async function PATCH(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    const { id } = await params;
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
+export async function GET(req: NextRequest, context: RouteContext) {
+  try {
+    const { id } = await context.params;
+    const rawIncludeInactive = req.nextUrl.searchParams.get("includeInactive") ?? undefined;
+    const includeInactive = optionalBooleanQuerySchema.parse(rawIncludeInactive);
+
+    const admin = await getOptionalRequestAdmin(req);
+    if (includeInactive && !admin) {
+      throw new AppError(401, "UNAUTHORIZED", "Authentication required to access inactive categories");
     }
 
-    const parsed = menuCategoryUpdateSchema.parse(rawBody);
-
-    const updated = await prisma.menuCategory.update({
-      where: { id },
-      data: {
-        ...(parsed.name !== undefined ? { name: parsed.name } : {}),
-        ...(parsed.slug !== undefined ? { slug: parsed.slug } : {}),
-        ...(parsed.description !== undefined ? { description: parsed.description } : {}),
-        ...(parsed.displayOrder !== undefined ? { displayOrder: parsed.displayOrder } : {}),
-        ...(parsed.isFeatured !== undefined ? { isFeatured: parsed.isFeatured } : {}),
-        ...(parsed.isActive !== undefined ? { isActive: parsed.isActive } : {}),
+    const category = await prisma.menuCategory.findFirst({
+      where: {
+        OR: [{ id }, { slug: id }],
+      },
+      include: {
+        _count: {
+          select: {
+            items: includeInactive && admin ? true : { where: { isAvailable: true } },
+          },
+        },
       },
     });
 
-    return apiOk(updated);
-  } catch (err) {
-    return handleApiError(err);
+    if (!category || (!category.isActive && !(includeInactive && admin))) {
+      return notFound("Menu category was not found");
+    }
+
+    return ok(category);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/categories/[id]");
   }
 }
 
-export async function DELETE(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(req: Request, context: RouteContext) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    const { id } = await params;
+    await requireAuth(req);
+    const { id } = await context.params;
+    const body = await req.json();
+    const parsed = updateMenuCategorySchema.parse(body);
 
     const existing = await prisma.menuCategory.findUnique({
       where: { id },
@@ -54,27 +63,51 @@ export async function DELETE(
     });
 
     if (!existing) {
-      throw new AppError("NOT_FOUND", "Menu category not found", 404);
+      return notFound("Menu category was not found");
     }
 
-    const itemCount = await prisma.menuItem.count({
-      where: { categoryId: id },
+    const updated = await prisma.menuCategory.update({
+      where: { id: existing.id },
+      data: parsed,
     });
 
-    if (itemCount > 0) {
-      throw new AppError(
-        "CATEGORY_HAS_ITEMS",
-        "Cannot delete a category that still has menu items. Reassign or delete those items first.",
-        409
+    return ok(updated);
+  } catch (error) {
+    return handleRouteError(error, "PATCH /api/categories/[id]");
+  }
+}
+
+export async function DELETE(req: Request, context: RouteContext) {
+  try {
+    await requireAuth(req, ["ADMIN"]);
+    const { id } = await context.params;
+
+    const existing = await prisma.menuCategory.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        _count: {
+          select: { items: true },
+        },
+      },
+    });
+
+    if (!existing) {
+      return notFound("Menu category was not found");
+    }
+
+    if (existing._count.items > 0) {
+      return conflict(
+        "Cannot delete a menu category that still contains menu items. Reassign or remove its items first."
       );
     }
 
     await prisma.menuCategory.delete({
-      where: { id },
+      where: { id: existing.id },
     });
 
-    return apiOk({ deleted: true, id });
-  } catch (err) {
-    return handleApiError(err);
+    return ok({ id: existing.id, deleted: true });
+  } catch (error) {
+    return handleRouteError(error, "DELETE /api/categories/[id]");
   }
 }

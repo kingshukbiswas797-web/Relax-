@@ -1,85 +1,68 @@
+import { DiningAreaType, EnquiryStatus } from "@prisma/client";
 import { z } from "zod";
-import { slugify } from "../sanitize";
 import {
-  adminEnquiryUpdateSchema,
-  dateOnlySchema,
-  enquiryStatusSchema,
-  nullableInt,
-  optionalEmailSchema,
+  isoDateSchema,
+  nullableEmailSchema,
+  nullableSanitizedString,
+  optionalBooleanQuerySchema,
+  optionalSafeUrlInputSchema,
   paginationQuerySchema,
-  phoneRequiredSchema,
-  safeUrlOptionalSchema,
-  sanitizedMultiline,
-  sanitizedOptionalMultiline,
-  sanitizedOptionalText,
-  sanitizedText,
-} from "./common";
+  phoneSchema,
+  sanitizedString,
+  sanitizedStringArraySchema,
+  slugSchema,
+} from "@/lib/validators/common";
 
-export const DINING_AREA_TYPES = [
-  "AC_DINING",
-  "INDOOR_DINING",
-  "COTTAGE_DINING",
-  "GARDEN_LAWN",
-] as const;
-
-export const diningAreaTypeSchema = z.enum(DINING_AREA_TYPES);
-
-export const diningAreaCreateSchema = z.object({
-  name: sanitizedText(2, 100, "Dining area name"),
-  slug: z
-    .string()
-    .optional()
-    .transform((val) => (val && val.trim() ? slugify(val, 80) : undefined)),
-  areaType: diningAreaTypeSchema,
-  description: sanitizedMultiline(10, 1500, "Description"),
-  capacity: nullableInt(1, 1000).default(null),
-  seatingNotes: sanitizedOptionalText(240).default(null),
-  features: z.array(sanitizedText(1, 80, "Feature")).max(15).optional().default([]),
-  imageUrl: safeUrlOptionalSchema.default(null),
-  imageSlotKey: sanitizedOptionalText(40).default(null),
-  isAc: z.boolean().default(false),
+export const createDiningAreaSchema = z.object({
+  name: sanitizedString({ min: 2, max: 120 }),
+  slug: slugSchema.optional(),
+  areaType: z.nativeEnum(DiningAreaType),
+  shortTagline: nullableSanitizedString({ max: 220 }).optional(),
+  description: nullableSanitizedString({ max: 2500, multiline: true }).optional(),
+  highlights: sanitizedStringArraySchema.default([]),
+  capacity: z.coerce.number().int().min(1).max(1000).nullable().optional(),
+  minPartySize: z.coerce.number().int().min(1).max(100).nullable().optional(),
+  maxPartySize: z.coerce.number().int().min(1).max(1000).nullable().optional(),
+  isAirConditioned: z.boolean().default(false),
+  isReservable: z.boolean().default(true),
+  isFeatured: z.boolean().default(false),
   isActive: z.boolean().default(true),
-  displayOrder: z.coerce.number().int().min(0).max(1000).default(0),
+  imageUrl: optionalSafeUrlInputSchema.optional(),
+  imageAlt: nullableSanitizedString({ max: 240 }).optional(),
+  slotKey: nullableSanitizedString({ max: 80 }).optional(),
+  displayOrder: z.coerce.number().int().min(0).max(10000).default(0),
+  seoTitle: nullableSanitizedString({ max: 160 }).optional(),
+  seoDescription: nullableSanitizedString({ max: 320 }).optional(),
 });
 
-export const diningAreaUpdateSchema = z.object({
-  name: sanitizedText(2, 100, "Dining area name").optional(),
-  slug: z
-    .string()
-    .optional()
-    .transform((val) => (val && val.trim() ? slugify(val, 80) : undefined)),
-  areaType: diningAreaTypeSchema.optional(),
-  description: sanitizedMultiline(10, 1500, "Description").optional(),
-  capacity: nullableInt(1, 1000),
-  seatingNotes: sanitizedOptionalText(240),
-  features: z.array(sanitizedText(1, 80, "Feature")).max(15).optional(),
-  imageUrl: safeUrlOptionalSchema,
-  imageSlotKey: sanitizedOptionalText(40),
-  isAc: z.boolean().optional(),
-  isActive: z.boolean().optional(),
-  displayOrder: z.coerce.number().int().min(0).max(1000).optional(),
+export const updateDiningAreaSchema = createDiningAreaSchema.partial().refine(
+  (data) => Object.keys(data).length > 0,
+  "At least one field must be provided for update"
+);
+
+export const createTableReservationSchema = z.object({
+  diningAreaId: nullableSanitizedString({ max: 128 }).optional(),
+  guestName: sanitizedString({ min: 2, max: 120 }),
+  guestEmail: nullableEmailSchema.optional(),
+  guestPhone: phoneSchema,
+  reservationDate: isoDateSchema,
+  preferredTimeSlot: sanitizedString({ min: 2, max: 80 }),
+  partySize: z.coerce.number().int().min(1).max(100),
+  occasion: nullableSanitizedString({ max: 120 }).optional(),
+  specialRequests: nullableSanitizedString({ max: 1500, multiline: true }).optional(),
 });
 
-export const tableReservationCreateSchema = z.object({
-  diningAreaId: z
-    .string()
-    .trim()
-    .nullable()
-    .optional()
-    .transform((val) => (val && val.length > 0 ? val : null))
-    .default(null),
-  guestName: sanitizedText(2, 120, "Guest name"),
-  contactNumber: phoneRequiredSchema,
-  guestEmail: optionalEmailSchema.default(null),
-  preferredDate: dateOnlySchema,
-  preferredTime: sanitizedText(2, 40, "Preferred time"),
-  guestsCount: z.coerce.number().int().min(1, "At least 1 guest is required").max(100),
-  additionalRequests: sanitizedOptionalMultiline(1000).default(null),
-});
+export const updateTableReservationSchema = z
+  .object({
+    status: z.nativeEnum(EnquiryStatus).optional(),
+    internalNotes: nullableSanitizedString({ max: 2000, multiline: true }).optional(),
+  })
+  .refine(
+    (data) => data.status !== undefined || data.internalNotes !== undefined,
+    "Status or internalNotes must be provided"
+  );
 
-export const tableReservationQuerySchema = paginationQuerySchema.extend({
-  limit: z.coerce.number().int().min(1).max(50).default(20),
-  status: enquiryStatusSchema.optional(),
+export const reservationQuerySchema = paginationQuerySchema.extend({
+  status: z.nativeEnum(EnquiryStatus).optional(),
+  includeInactive: optionalBooleanQuerySchema,
 });
-
-export const tableReservationUpdateSchema = adminEnquiryUpdateSchema;

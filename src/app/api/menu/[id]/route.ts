@@ -1,72 +1,34 @@
-import type { Prisma } from "@prisma/client";
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { requireAdminSession } from "@/lib/auth";
+import { NextRequest } from "next/server";
+import { AppError, handleRouteError, notFound, ok } from "@/lib/api-response";
+import { getOptionalRequestAdmin, requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { menuItemUpdateSchema } from "@/lib/validators";
+import { optionalBooleanQuerySchema, updateMenuItemSchema } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
-function serializeMenuItem<T extends { price: Prisma.Decimal | null }>(item: T) {
-  return {
-    ...item,
-    price: item.price !== null ? Number(item.price) : null,
-  };
-}
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
 
-export async function PATCH(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function GET(req: NextRequest, context: RouteContext) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    const { id } = await params;
+    const { id } = await context.params;
+    const rawIncludeUnavailable =
+      req.nextUrl.searchParams.get("includeUnavailable") ?? undefined;
+    const includeUnavailable = optionalBooleanQuerySchema.parse(rawIncludeUnavailable);
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
+    const admin = await getOptionalRequestAdmin(req);
+    if (includeUnavailable && !admin) {
+      throw new AppError(
+        401,
+        "UNAUTHORIZED",
+        "Authentication required to access unavailable menu items"
+      );
     }
 
-    const parsed = menuItemUpdateSchema.parse(rawBody);
-
-    if (parsed.categoryId !== undefined) {
-      const category = await prisma.menuCategory.findUnique({
-        where: { id: parsed.categoryId },
-        select: { id: true },
-      });
-      if (!category) {
-        throw new AppError("NOT_FOUND", "Menu category not found", 404);
-      }
-    }
-
-    const updated = await prisma.menuItem.update({
-      where: { id },
-      data: {
-        ...(parsed.categoryId !== undefined ? { categoryId: parsed.categoryId } : {}),
-        ...(parsed.name !== undefined ? { name: parsed.name } : {}),
-        ...(parsed.slug !== undefined ? { slug: parsed.slug } : {}),
-        ...(parsed.description !== undefined ? { description: parsed.description } : {}),
-        ...(parsed.price !== undefined ? { price: parsed.price } : {}),
-        ...(parsed.priceNote !== undefined ? { priceNote: parsed.priceNote } : {}),
-        ...(parsed.currency !== undefined ? { currency: parsed.currency } : {}),
-        ...(parsed.imageUrl !== undefined ? { imageUrl: parsed.imageUrl } : {}),
-        ...(parsed.imageSlotKey !== undefined ? { imageSlotKey: parsed.imageSlotKey } : {}),
-        ...(parsed.isAvailable !== undefined ? { isAvailable: parsed.isAvailable } : {}),
-        ...(parsed.isFeatured !== undefined ? { isFeatured: parsed.isFeatured } : {}),
-        ...(parsed.isSpecialRecommendation !== undefined
-          ? { isSpecialRecommendation: parsed.isSpecialRecommendation }
-          : {}),
-        ...(parsed.dietaryType !== undefined ? { dietaryType: parsed.dietaryType } : {}),
-        ...(parsed.spiceLevel !== undefined ? { spiceLevel: parsed.spiceLevel } : {}),
-        ...(parsed.tags !== undefined ? { tags: parsed.tags } : {}),
-        ...(parsed.prepTimeMinutes !== undefined
-          ? { prepTimeMinutes: parsed.prepTimeMinutes }
-          : {}),
-        ...(parsed.isOrderableFuture !== undefined
-          ? { isOrderableFuture: parsed.isOrderableFuture }
-          : {}),
-        ...(parsed.displayOrder !== undefined ? { displayOrder: parsed.displayOrder } : {}),
+    const item = await prisma.menuItem.findFirst({
+      where: {
+        OR: [{ id }, { slug: id }],
       },
       include: {
         category: {
@@ -74,33 +36,92 @@ export async function PATCH(
             id: true,
             name: true,
             slug: true,
-            isFeatured: true,
             isActive: true,
           },
         },
       },
     });
 
-    return apiOk(serializeMenuItem(updated));
-  } catch (err) {
-    return handleApiError(err);
+    if (
+      !item ||
+      ((!item.isAvailable || !item.category.isActive) && !(includeUnavailable && admin))
+    ) {
+      return notFound("Menu item was not found");
+    }
+
+    return ok(item);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/menu/[id]");
   }
 }
 
-export async function DELETE(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(req: Request, context: RouteContext) {
   try {
-    await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    const { id } = await params;
+    await requireAuth(req);
+    const { id } = await context.params;
+    const body = await req.json();
+    const parsed = updateMenuItemSchema.parse(body);
 
-    await prisma.menuItem.delete({
+    const existing = await prisma.menuItem.findUnique({
       where: { id },
+      select: { id: true },
     });
 
-    return apiOk({ deleted: true, id });
-  } catch (err) {
-    return handleApiError(err);
+    if (!existing) {
+      return notFound("Menu item was not found");
+    }
+
+    if (parsed.categoryId !== undefined) {
+      const category = await prisma.menuCategory.findUnique({
+        where: { id: parsed.categoryId },
+        select: { id: true },
+      });
+      if (!category) {
+        throw new AppError(404, "NOT_FOUND", "Target menu category was not found");
+      }
+    }
+
+    const updated = await prisma.menuItem.update({
+      where: { id: existing.id },
+      data: parsed,
+      include: {
+        category: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+
+    return ok(updated);
+  } catch (error) {
+    return handleRouteError(error, "PATCH /api/menu/[id]");
+  }
+}
+
+export async function DELETE(req: Request, context: RouteContext) {
+  try {
+    await requireAuth(req);
+    const { id } = await context.params;
+
+    const existing = await prisma.menuItem.findUnique({
+      where: { id },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      return notFound("Menu item was not found");
+    }
+
+    await prisma.menuItem.delete({
+      where: { id: existing.id },
+    });
+
+    return ok({ id: existing.id, deleted: true });
+  } catch (error) {
+    return handleRouteError(error, "DELETE /api/menu/[id]");
   }
 }

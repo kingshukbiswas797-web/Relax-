@@ -1,137 +1,241 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AppError } from "@/lib/api-response";
+
+const mockFindUnique = vi.fn();
+const mockUpdate = vi.fn();
+const mockCookieGet = vi.fn();
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
+    adminUser: {
+      findUnique: (...args: unknown[]) => mockFindUnique(...args),
+      update: (...args: unknown[]) => mockUpdate(...args),
+    },
+  },
+}));
+
+vi.mock("next/headers", () => ({
+  cookies: async () => ({
+    get: (...args: unknown[]) => mockCookieGet(...args),
+  }),
+}));
+
 import {
+  authenticateAdminCredentials,
+  getSessionCookieOptions,
+  hashPassword,
+  requireAuth,
+  requireServerSession,
   SESSION_COOKIE_NAME,
   SESSION_TTL_SECONDS,
-  hashPassword,
-  parseCookieFromHeader,
   signSessionToken,
   verifyPassword,
   verifySessionToken,
 } from "@/lib/auth";
+import { getAuthSecret } from "@/lib/env";
 
-describe("auth — password hashing & verification", () => {
-  it("hashes passwords with scrypt and unique random salts", () => {
-    const h1 = hashPassword("Relax@Tehatta2026");
-    const h2 = hashPassword("Relax@Tehatta2026");
-
-    expect(h1).toMatch(/^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/);
-    expect(h2).toMatch(/^scrypt\$[a-f0-9]{32}\$[a-f0-9]{128}$/);
-    expect(h1).not.toBe(h2);
-  });
-
-  it("verifies matching passwords and rejects mismatches", () => {
-    const stored = hashPassword("SuperSecret!99");
-
-    expect(verifyPassword("SuperSecret!99", stored)).toBe(true);
-    expect(verifyPassword("supersecret!99", stored)).toBe(false);
-    expect(verifyPassword("WrongPassword", stored)).toBe(false);
-    expect(verifyPassword("", stored)).toBe(false);
-  });
-
-  it("rejects malformed stored password hashes safely", () => {
-    expect(verifyPassword("pass", "")).toBe(false);
-    expect(verifyPassword("pass", "bcrypt$abc$def")).toBe(false);
-    expect(verifyPassword("pass", "scrypt$onlytwoparts")).toBe(false);
-    expect(verifyPassword("pass", "scrypt$$abcd")).toBe(false);
-    expect(verifyPassword("pass", "scrypt$abcd$")).toBe(false);
-    expect(verifyPassword("pass", "scrypt$00112233445566778899aabbccddeeff$deadbeef")).toBe(
-      false
-    );
-  });
-});
-
-describe("auth — HMAC session tokens", () => {
-  const originalSecret = process.env.AUTH_SECRET;
-
+describe("Password hashing, JWT session tokens, and AUTH_SECRET rules", () => {
   afterEach(() => {
-    vi.useRealTimers();
-    if (originalSecret === undefined) {
-      delete process.env.AUTH_SECRET;
-    } else {
-      process.env.AUTH_SECRET = originalSecret;
-    }
+    vi.unstubAllEnvs();
   });
 
-  it("signs and verifies valid ADMIN and STAFF session tokens", () => {
-    process.env.AUTH_SECRET = "test-secret-key-at-least-16-chars";
-
-    const adminToken = signSessionToken({ sub: "admin-1", role: "ADMIN", tv: 1 });
-    const adminPayload = verifySessionToken(adminToken);
-
-    expect(adminPayload).not.toBeNull();
-    expect(adminPayload?.sub).toBe("admin-1");
-    expect(adminPayload?.role).toBe("ADMIN");
-    expect(adminPayload?.tv).toBe(1);
-    expect(adminPayload!.exp - adminPayload!.iat).toBe(SESSION_TTL_SECONDS);
-
-    const staffToken = signSessionToken({ sub: "staff-2", role: "STAFF", tv: 3 });
-    const staffPayload = verifySessionToken(staffToken);
-    expect(staffPayload?.sub).toBe("staff-2");
-    expect(staffPayload?.role).toBe("STAFF");
-    expect(staffPayload?.tv).toBe(3);
+  it("hashes and verifies passwords via bcryptjs", async () => {
+    const hash = await hashPassword("RelaxAdmin!2026");
+    expect(hash).not.toBe("RelaxAdmin!2026");
+    expect(await verifyPassword("RelaxAdmin!2026", hash)).toBe(true);
+    expect(await verifyPassword("WrongPassword", hash)).toBe(false);
   });
 
-  it("rejects tampered payloads and tampered signatures", () => {
-    process.env.AUTH_SECRET = "test-secret-key-at-least-16-chars";
-    const token = signSessionToken({ sub: "admin-1", role: "ADMIN", tv: 1 });
-    const [encoded, sig] = token.split(".");
+  it("signs and verifies HS256 JWT tokens and rejects tampered or invalid tokens", async () => {
+    const token = await signSessionToken({
+      sub: "admin_1",
+      email: "admin@relaxtehatta.local",
+      name: "Relax Admin",
+      role: "ADMIN",
+    });
 
-    // Tamper payload (escalate tv or change sub)
-    const decoded = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-    decoded.sub = "admin-2";
-    const tamperedPayload = Buffer.from(JSON.stringify(decoded), "utf8").toString("base64url");
-    expect(verifySessionToken(`${tamperedPayload}.${sig}`)).toBeNull();
+    const verified = await verifySessionToken(token);
+    expect(verified).toEqual({
+      sub: "admin_1",
+      email: "admin@relaxtehatta.local",
+      name: "Relax Admin",
+      role: "ADMIN",
+    });
 
-    // Tamper signature
-    const flippedChar = sig[0] === "A" ? "B" : "A";
-    const tamperedSig = `${flippedChar}${sig.slice(1)}`;
-    expect(verifySessionToken(`${encoded}.${tamperedSig}`)).toBeNull();
-
-    // Truncated signature
-    expect(verifySessionToken(`${encoded}.${sig.slice(0, 10)}`)).toBeNull();
+    const tampered = `${token.slice(0, -4)}XXXX`;
+    expect(await verifySessionToken(tampered)).toBeNull();
+    expect(await verifySessionToken("not.a.jwt")).toBeNull();
   });
 
-  it("rejects malformed token strings", () => {
-    process.env.AUTH_SECRET = "test-secret-key-at-least-16-chars";
-    expect(verifySessionToken("")).toBeNull();
-    expect(verifySessionToken("no-dot-here")).toBeNull();
-    expect(verifySessionToken(".signature")).toBeNull();
-    expect(verifySessionToken("payload.")).toBeNull();
-    expect(verifySessionToken("a.b.c")).toBeNull();
+  it("enforces >= 32-char AUTH_SECRET in production runtime but allows build phase & dev fallback", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("NEXT_PHASE", "");
+    vi.stubEnv("AUTH_SECRET", "short-secret");
+    expect(() => getAuthSecret()).toThrow(/AUTH_SECRET/);
+
+    vi.stubEnv("AUTH_SECRET", "a".repeat(32));
+    expect(getAuthSecret()).toBe("a".repeat(32));
+
+    vi.stubEnv("AUTH_SECRET", "");
+    vi.stubEnv("NEXT_PHASE", "phase-production-build");
+    expect(getAuthSecret().length).toBeGreaterThanOrEqual(32);
   });
 
-  it("rejects expired tokens", () => {
-    process.env.AUTH_SECRET = "test-secret-key-at-least-16-chars";
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-05-01T10:00:00.000Z"));
-
-    const token = signSessionToken({ sub: "admin-1", role: "ADMIN", tv: 1 });
-    expect(verifySessionToken(token)).not.toBeNull();
-
-    // Advance exactly to exp (verifySessionToken requires exp > now)
-    vi.advanceTimersByTime(SESSION_TTL_SECONDS * 1000);
-    expect(verifySessionToken(token)).toBeNull();
-
-    // Advance well past exp
-    vi.advanceTimersByTime(60_000);
-    expect(verifySessionToken(token)).toBeNull();
-  });
-
-  it("rejects tokens signed with a different secret", () => {
-    process.env.AUTH_SECRET = "first-secret-key-at-least-16-chars";
-    const token = signSessionToken({ sub: "admin-1", role: "ADMIN", tv: 1 });
-
-    process.env.AUTH_SECRET = "second-secret-key-at-least-16-chars";
-    expect(verifySessionToken(token)).toBeNull();
+  it("returns secure httpOnly cookie options", () => {
+    const opts = getSessionCookieOptions();
+    expect(opts.httpOnly).toBe(true);
+    expect(opts.sameSite).toBe("lax");
+    expect(opts.path).toBe("/");
+    expect(opts.maxAge).toBe(SESSION_TTL_SECONDS);
   });
 });
 
-describe("auth — cookie header parsing", () => {
-  it("extracts named cookie value from Cookie header", () => {
-    const header = `theme=cream; ${SESSION_COOKIE_NAME}=abc.def%3D; other=1`;
-    expect(parseCookieFromHeader(header, SESSION_COOKIE_NAME)).toBe("abc.def=");
-    expect(parseCookieFromHeader(header, "theme")).toBe("cream");
-    expect(parseCookieFromHeader(header, "missing")).toBeNull();
-    expect(parseCookieFromHeader(null, SESSION_COOKIE_NAME)).toBeNull();
+describe("RBAC guards and credential authentication", () => {
+  beforeEach(() => {
+    mockFindUnique.mockReset();
+    mockUpdate.mockReset();
+    mockCookieGet.mockReset();
+  });
+
+  it("rejects unauthenticated requests with 401 UNAUTHORIZED", async () => {
+    const req = new Request("http://127.0.0.1:3000/api/admin");
+    await expect(requireAuth(req)).rejects.toMatchObject({
+      status: 401,
+      code: "UNAUTHORIZED",
+    });
+  });
+
+  it("rejects deactivated admin/staff tokens immediately with 401 UNAUTHORIZED", async () => {
+    const token = await signSessionToken({
+      sub: "staff_inactive",
+      email: "staff@relaxtehatta.local",
+      name: "Former Staff",
+      role: "STAFF",
+    });
+
+    mockFindUnique.mockResolvedValueOnce({
+      id: "staff_inactive",
+      name: "Former Staff",
+      email: "staff@relaxtehatta.local",
+      role: "STAFF",
+      isActive: false,
+    });
+
+    const req = new Request("http://127.0.0.1:3000/api/admin", {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${token}` },
+    });
+
+    await expect(requireAuth(req)).rejects.toMatchObject({
+      status: 401,
+      code: "UNAUTHORIZED",
+    });
+  });
+
+  it("enforces role permissions (STAFF forbidden on ADMIN-only routes)", async () => {
+    const staffToken = await signSessionToken({
+      sub: "staff_1",
+      email: "staff@relaxtehatta.local",
+      name: "Staff",
+      role: "STAFF",
+    });
+
+    mockFindUnique.mockResolvedValue({
+      id: "staff_1",
+      name: "Staff",
+      email: "staff@relaxtehatta.local",
+      role: "STAFF",
+      isActive: true,
+    });
+
+    const req = new Request("http://127.0.0.1:3000/api/admin/users", {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${staffToken}` },
+    });
+
+    await expect(requireAuth(req, ["ADMIN", "STAFF"])).resolves.toMatchObject({
+      id: "staff_1",
+      role: "STAFF",
+    });
+
+    await expect(requireAuth(req, ["ADMIN"])).rejects.toMatchObject({
+      status: 403,
+      code: "FORBIDDEN",
+    });
+  });
+
+  it("supports requireServerSession using Next.js cookies()", async () => {
+    const adminToken = await signSessionToken({
+      sub: "admin_1",
+      email: "admin@relaxtehatta.local",
+      name: "Admin",
+      role: "ADMIN",
+    });
+
+    mockCookieGet.mockReturnValue({ value: adminToken });
+    mockFindUnique.mockResolvedValue({
+      id: "admin_1",
+      name: "Admin",
+      email: "admin@relaxtehatta.local",
+      role: "ADMIN",
+      isActive: true,
+    });
+
+    const session = await requireServerSession(["ADMIN"]);
+    expect(session).toMatchObject({ id: "admin_1", role: "ADMIN" });
+  });
+
+  it("rejects disabled accounts with 403 ACCOUNT_DISABLED and updates lastLoginAt on success", async () => {
+    const passwordHash = await hashPassword("ValidPass!2026");
+
+    mockFindUnique.mockResolvedValueOnce(null);
+    await expect(
+      authenticateAdminCredentials("missing@relaxtehatta.local", "ValidPass!2026")
+    ).rejects.toMatchObject({ status: 401, code: "INVALID_CREDENTIALS" });
+
+    mockFindUnique.mockResolvedValueOnce({
+      id: "u_1",
+      name: "Staff",
+      email: "staff@relaxtehatta.local",
+      role: "STAFF",
+      isActive: true,
+      passwordHash,
+    });
+    await expect(
+      authenticateAdminCredentials("staff@relaxtehatta.local", "WrongPass")
+    ).rejects.toMatchObject({ status: 401, code: "INVALID_CREDENTIALS" });
+
+    mockFindUnique.mockResolvedValueOnce({
+      id: "u_2",
+      name: "Disabled Staff",
+      email: "disabled@relaxtehatta.local",
+      role: "STAFF",
+      isActive: false,
+      passwordHash,
+    });
+    await expect(
+      authenticateAdminCredentials("disabled@relaxtehatta.local", "ValidPass!2026")
+    ).rejects.toMatchObject({ status: 403, code: "ACCOUNT_DISABLED" });
+
+    mockFindUnique.mockResolvedValueOnce({
+      id: "u_1",
+      name: "Active Admin",
+      email: "admin@relaxtehatta.local",
+      role: "ADMIN",
+      isActive: true,
+      passwordHash,
+    });
+    mockUpdate.mockResolvedValueOnce({ id: "u_1" });
+
+    const res = await authenticateAdminCredentials(
+      "  ADMIN@RELAXTEHATTA.LOCAL ",
+      "ValidPass!2026"
+    );
+    expect(res.admin).toMatchObject({
+      id: "u_1",
+      role: "ADMIN",
+      isActive: true,
+    });
+    expect(typeof res.token).toBe("string");
+    expect(mockUpdate).toHaveBeenCalledTimes(1);
+    expect(AppError).toBeDefined();
   });
 });

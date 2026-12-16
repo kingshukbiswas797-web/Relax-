@@ -8,8 +8,31 @@ export interface ModalProps {
   onClose: () => void;
   title: string;
   description?: string;
+  size?: "sm" | "md" | "lg" | "xl";
   children: React.ReactNode;
-  maxWidthClass?: string;
+}
+
+const SIZE_CLASSES: Record<NonNullable<ModalProps["size"]>, string> = {
+  sm: "max-w-md",
+  md: "max-w-lg",
+  lg: "max-w-2xl",
+  xl: "max-w-4xl",
+};
+
+const FOCUSABLE_SELECTOR =
+  'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+  ).filter(
+    (el) =>
+      !el.hasAttribute("disabled") &&
+      el.getAttribute("aria-hidden") !== "true" &&
+      el.tabIndex !== -1 &&
+      el.getClientRects().length > 0
+  );
 }
 
 export function Modal({
@@ -17,18 +40,17 @@ export function Modal({
   onClose,
   title,
   description,
+  size = "md",
   children,
-  maxWidthClass = "max-w-lg",
 }: ModalProps) {
   const titleId = React.useId();
-  const descriptionId = React.useId();
+  const descId = React.useId();
   const panelRef = React.useRef<HTMLDivElement>(null);
-  const previousFocusRef = React.useRef<HTMLElement | null>(null);
 
   React.useEffect(() => {
     if (!open) return;
 
-    previousFocusRef.current =
+    const previouslyFocused =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null;
@@ -37,51 +59,64 @@ export function Modal({
     document.body.style.overflow = "hidden";
 
     const focusTimer = window.setTimeout(() => {
-      const panel = panelRef.current;
-      if (!panel) return;
-      const focusable = panel.querySelector<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
-      );
-      if (focusable) {
-        focusable.focus();
-      } else {
-        panel.focus();
-      }
-    }, 10);
+      panelRef.current?.focus();
+    }, 0);
 
-    function handleKeyDown(event: KeyboardEvent) {
+    const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        event.stopPropagation();
+        event.preventDefault();
         onClose();
         return;
       }
 
-      if (event.key === "Tab" && panelRef.current) {
-        const focusables = Array.from(
-          panelRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
-          )
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
+      if (event.key !== "Tab") return;
 
-        if (event.shiftKey && document.activeElement === first) {
+      const container = panelRef.current;
+      if (!container) return;
+
+      const focusables = getFocusableElements(container);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        container.focus();
+        return;
+      }
+
+      if (focusables.length === 1) {
+        event.preventDefault();
+        focusables[0].focus();
+        return;
+      }
+
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+
+      if (!active || !container.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+
+      if (event.shiftKey) {
+        if (active === first || active === container) {
           event.preventDefault();
           last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
         }
+      } else if (active === last) {
+        event.preventDefault();
+        first.focus();
       }
-    }
+    };
 
-    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
       window.clearTimeout(focusTimer);
-      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keydown", handleKeyDown);
       document.body.style.overflow = prevOverflow;
-      previousFocusRef.current?.focus();
+      previouslyFocused?.focus();
     };
   }, [open, onClose]);
 
@@ -89,44 +124,50 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#2A2A2A]/60 backdrop-blur-[2px]"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+      aria-describedby={description ? descId : undefined}
     >
       <div
+        aria-hidden="true"
+        onClick={onClose}
+        className="fixed inset-0 bg-[#2A2A2A]/60 backdrop-blur-[1px]"
+      />
+      <div
         ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
-        className={`relative w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-lg border border-[#D5C8B6] bg-[#FAF6F0] p-6 text-[#2A2A2A] shadow-xl focus:outline-none`}
+        className={[
+          "relative z-10 max-h-[90vh] w-full overflow-y-auto rounded-2xl border border-[#4A3728]/20 bg-[#F5EFE6] p-6 text-[#2A2A2A] shadow-xl",
+          "focus:outline-none",
+          SIZE_CLASSES[size],
+        ].join(" ")}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-[#E6DDD0] pb-4">
-          <div className="space-y-1">
+        <div className="flex items-start justify-between gap-4 border-b border-[#4A3728]/12 pb-4">
+          <div>
             <h2
               id={titleId}
               className="font-serif text-2xl font-semibold text-[#4A3728]"
             >
               {title}
             </h2>
-            {description && (
-              <p id={descriptionId} className="text-sm text-[#5C534B]">
+            {description ? (
+              <p id={descId} className="mt-1 text-sm text-[#2A2A2A]/75">
                 {description}
               </p>
-            )}
+            ) : null}
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close modal"
-            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-[#4A3728] transition-colors hover:bg-[#E6DDD0] cursor-pointer"
+            aria-label="Close dialog"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[#4A3728] transition-colors hover:bg-[#4A3728]/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A44A3F]"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
         </div>
-        <div className="pt-5">{children}</div>
+        <div className="mt-5">{children}</div>
       </div>
     </div>
   );

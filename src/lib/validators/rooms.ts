@@ -1,117 +1,100 @@
+import { AvailabilityStatus, EnquiryStatus } from "@prisma/client";
 import { z } from "zod";
-import { slugify } from "../sanitize";
 import {
-  adminEnquiryUpdateSchema,
-  dateOnlySchema,
-  enquiryStatusSchema,
-  nullableInt,
-  nullableNumber,
-  optionalEmailSchema,
+  isoDateSchema,
+  nullableEmailSchema,
+  nullableSanitizedString,
+  optionalBooleanQuerySchema,
+  optionalSafeUrlInputSchema,
   paginationQuerySchema,
-  phoneRequiredSchema,
-  safeUrlRequiredSchema,
-  sanitizedMultiline,
-  sanitizedOptionalMultiline,
-  sanitizedOptionalText,
-  sanitizedText,
-} from "./common";
+  phoneSchema,
+  sanitizedString,
+  sanitizedStringArraySchema,
+  slugSchema,
+} from "@/lib/validators/common";
 
-export const AVAILABILITY_STATUSES = [
-  "AVAILABLE",
-  "BOOKED",
-  "BLOCKED",
-  "ENQUIRY_HOLD",
-] as const;
-
-export const availabilityStatusSchema = z.enum(AVAILABILITY_STATUSES);
-
-export const roomCreateSchema = z.object({
-  name: sanitizedText(2, 120, "Room name"),
-  roomNumber: sanitizedOptionalText(40).default(null),
-  slug: z
-    .string()
-    .optional()
-    .transform((val) => (val && val.trim() ? slugify(val, 80) : undefined)),
-  description: sanitizedMultiline(10, 2000, "Description"),
-  isAc: z.boolean().default(true),
-  bedConfiguration: sanitizedText(2, 120, "Bed configuration"),
-  maxOccupancy: nullableInt(1, 20).default(null),
-  totalUnits: nullableInt(1, 200).default(null),
-  facilities: z.array(sanitizedText(1, 80, "Facility")).max(20).optional().default([]),
-  photos: z.array(safeUrlRequiredSchema).max(12).optional().default([]),
-  imageSlotKey: sanitizedOptionalText(40).default(null),
-  pricePerNight: nullableNumber(0, 500000).default(null),
-  priceNote: sanitizedOptionalText(120).default(null),
-  isAvailable: z.boolean().default(true),
-  availabilityNote: sanitizedOptionalText(200).default(null),
+export const createRoomSchema = z.object({
+  name: sanitizedString({ min: 2, max: 120 }),
+  slug: slugSchema.optional(),
+  roomType: sanitizedString({ min: 2, max: 120 }),
+  shortDescription: nullableSanitizedString({ max: 300 }).optional(),
+  description: nullableSanitizedString({ max: 2500, multiline: true }).optional(),
+  amenities: sanitizedStringArraySchema.default([]),
+  bedConfiguration: nullableSanitizedString({ max: 160 }).optional(),
+  totalUnits: z.coerce.number().int().min(1).max(200).nullable().optional(),
+  maxAdults: z.coerce.number().int().min(1).max(20).nullable().optional(),
+  maxChildren: z.coerce.number().int().min(0).max(20).nullable().optional(),
+  maxOccupancy: z.coerce.number().int().min(1).max(30).nullable().optional(),
+  pricePerNightInPaise: z.coerce.number().int().min(0).max(50_000_000).nullable().optional(),
+  currency: sanitizedString({ min: 3, max: 3 }).default("INR"),
+  isAirConditioned: z.boolean().default(true),
+  isBookableOnline: z.boolean().default(false),
   isFeatured: z.boolean().default(false),
-  displayOrder: z.coerce.number().int().min(0).max(1000).default(0),
+  isActive: z.boolean().default(true),
+  imageUrl: optionalSafeUrlInputSchema.optional(),
+  imageAlt: nullableSanitizedString({ max: 240 }).optional(),
+  slotKey: nullableSanitizedString({ max: 80 }).optional(),
+  displayOrder: z.coerce.number().int().min(0).max(10000).default(0),
+  seoTitle: nullableSanitizedString({ max: 160 }).optional(),
+  seoDescription: nullableSanitizedString({ max: 320 }).optional(),
 });
 
-export const roomUpdateSchema = z.object({
-  name: sanitizedText(2, 120, "Room name").optional(),
-  roomNumber: sanitizedOptionalText(40),
-  slug: z
-    .string()
-    .optional()
-    .transform((val) => (val && val.trim() ? slugify(val, 80) : undefined)),
-  description: sanitizedMultiline(10, 2000, "Description").optional(),
-  isAc: z.boolean().optional(),
-  bedConfiguration: sanitizedText(2, 120, "Bed configuration").optional(),
-  maxOccupancy: nullableInt(1, 20),
-  totalUnits: nullableInt(1, 200),
-  facilities: z.array(sanitizedText(1, 80, "Facility")).max(20).optional(),
-  photos: z.array(safeUrlRequiredSchema).max(12).optional(),
-  imageSlotKey: sanitizedOptionalText(40),
-  pricePerNight: nullableNumber(0, 500000),
-  priceNote: sanitizedOptionalText(120),
-  isAvailable: z.boolean().optional(),
-  availabilityNote: sanitizedOptionalText(200),
-  isFeatured: z.boolean().optional(),
-  displayOrder: z.coerce.number().int().min(0).max(1000).optional(),
+export const updateRoomSchema = createRoomSchema.partial().refine(
+  (data) => Object.keys(data).length > 0,
+  "At least one field must be provided for update"
+);
+
+export const roomAvailabilityRangeQuerySchema = z.object({
+  checkIn: isoDateSchema,
+  checkOut: isoDateSchema,
 });
 
-export const roomAvailabilityCheckQuerySchema = z.object({
-  checkIn: dateOnlySchema,
-  checkOut: dateOnlySchema,
+const singleAvailabilitySlotSchema = z.object({
+  date: isoDateSchema,
+  status: z.nativeEnum(AvailabilityStatus),
+  availableUnits: z.coerce.number().int().min(0).max(200).nullable().optional(),
+  overridePriceInPaise: z.coerce.number().int().min(0).max(50_000_000).nullable().optional(),
+  notes: nullableSanitizedString({ max: 500 }).optional(),
 });
 
-export const roomAvailabilityPutSchema = z
+export const upsertRoomAvailabilitySchema = z.union([
+  z.object({
+    startDate: isoDateSchema,
+    endDate: isoDateSchema,
+    status: z.nativeEnum(AvailabilityStatus),
+    availableUnits: z.coerce.number().int().min(0).max(200).nullable().optional(),
+    overridePriceInPaise: z.coerce.number().int().min(0).max(50_000_000).nullable().optional(),
+    notes: nullableSanitizedString({ max: 500 }).optional(),
+  }),
+  z.object({
+    entries: z.array(singleAvailabilitySlotSchema).min(1).max(90),
+  }),
+]);
+
+export const createRoomEnquirySchema = z.object({
+  roomId: nullableSanitizedString({ max: 128 }).optional(),
+  guestName: sanitizedString({ min: 2, max: 120 }),
+  guestEmail: nullableEmailSchema.optional(),
+  guestPhone: phoneSchema,
+  checkInDate: isoDateSchema,
+  checkOutDate: isoDateSchema,
+  adultsCount: z.coerce.number().int().min(1).max(40),
+  childrenCount: z.coerce.number().int().min(0).max(40).default(0),
+  roomsRequested: z.coerce.number().int().min(1).max(20).default(1),
+  specialRequests: nullableSanitizedString({ max: 1500, multiline: true }).optional(),
+});
+
+export const updateRoomEnquirySchema = z
   .object({
-    dates: z.array(dateOnlySchema).min(1).max(60).optional(),
-    startDate: dateOnlySchema.optional(),
-    endDate: dateOnlySchema.optional(),
-    status: availabilityStatusSchema,
-    unitsAvailable: nullableInt(0, 200).default(null),
-    notes: sanitizedOptionalText(300).default(null),
+    status: z.nativeEnum(EnquiryStatus).optional(),
+    internalNotes: nullableSanitizedString({ max: 2000, multiline: true }).optional(),
   })
   .refine(
-    (data) => Boolean((data.dates && data.dates.length > 0) || (data.startDate && data.endDate)),
-    {
-      message: "Provide either dates[] or both startDate and endDate",
-    }
+    (data) => data.status !== undefined || data.internalNotes !== undefined,
+    "Status or internalNotes must be provided"
   );
 
-export const roomEnquiryCreateSchema = z.object({
-  roomId: z
-    .string()
-    .trim()
-    .nullable()
-    .optional()
-    .transform((val) => (val && val.length > 0 ? val : null))
-    .default(null),
-  guestName: sanitizedText(2, 120, "Guest name"),
-  contactNumber: phoneRequiredSchema,
-  guestEmail: optionalEmailSchema.default(null),
-  checkInDate: dateOnlySchema,
-  checkOutDate: dateOnlySchema,
-  guestsCount: z.coerce.number().int().min(1, "At least 1 guest is required").max(30),
-  specialRequirements: sanitizedOptionalMultiline(1000).default(null),
-});
-
 export const roomEnquiryQuerySchema = paginationQuerySchema.extend({
-  limit: z.coerce.number().int().min(1).max(50).default(20),
-  status: enquiryStatusSchema.optional(),
+  status: z.nativeEnum(EnquiryStatus).optional(),
+  includeInactive: optionalBooleanQuerySchema,
 });
-
-export const roomEnquiryUpdateSchema = adminEnquiryUpdateSchema;

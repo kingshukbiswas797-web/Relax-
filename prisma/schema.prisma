@@ -1,13 +1,9 @@
-generator client {
-  provider = "prisma-client-js"
-}
-
 datasource db {
   provider = "postgresql"
 }
 
-enum UserRole {
-  CUSTOMER
+generator client {
+  provider = "prisma-client-js"
 }
 
 enum AdminRole {
@@ -18,8 +14,8 @@ enum AdminRole {
 enum DietaryType {
   VEG
   NON_VEG
-  VEGAN
   EGG
+  VEGAN
 }
 
 enum DiningAreaType {
@@ -27,33 +23,21 @@ enum DiningAreaType {
   INDOOR_DINING
   COTTAGE_DINING
   GARDEN_LAWN
+  BAR_SOCIAL
 }
 
 enum AvailabilityStatus {
   AVAILABLE
-  BOOKED
-  BLOCKED
-  ENQUIRY_HOLD
+  LIMITED
+  UNAVAILABLE
+  MAINTENANCE
 }
 
 enum EnquiryStatus {
   PENDING
   CONTACTED
-  CONFIRMED
-  CANCELLED
   RESOLVED
-}
-
-enum GalleryCategory {
-  FOOD
-  BIRYANI
-  RESTAURANT_INTERIORS
-  AC_DINING
-  COTTAGE_SEATING
-  GARDEN
-  LAWN
-  ROOMS
-  EXTERIOR
+  ARCHIVED
 }
 
 enum ModerationStatus {
@@ -62,285 +46,355 @@ enum ModerationStatus {
   REJECTED
 }
 
+enum GalleryCategory {
+  EXTERIOR
+  INTERIORS
+  AC_DINING
+  COTTAGE_DINING
+  GARDEN_LAWN
+  SIGNATURE_DISHES
+  GUEST_ROOMS
+  BAR_SOCIAL
+  EVENTS_AMBIENCE
+}
+
+enum StorageProvider {
+  PLACEHOLDER
+  LOCAL
+  CLOUDINARY
+}
+
 enum PromotionType {
   DINING
+  ACCOMMODATION
   SEASONAL
-  STAY
   EVENT
-  GENERAL
 }
 
 enum SocialPlatform {
   INSTAGRAM
   FACEBOOK
+  YOUTUBE
   WHATSAPP
   GOOGLE_MAPS
-  YOUTUBE
-  X
-  WEBSITE
+  TRIPADVISOR
+  OTHER
+}
+
+enum SettingCategory {
+  HERO
+  HOMEPAGE
+  BAR_SOCIAL
+  SEO
+  IMAGE_SLOTS
+  ORDERING
+  OPERATIONS
 }
 
 model User {
-  id           String   @id @default(cuid())
-  name         String
-  email        String?  @unique
-  phone        String?  @unique
-  passwordHash String?
-  role         UserRole @default(CUSTOMER)
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                String                    @id @default(cuid())
+  name              String
+  email             String?                   @unique
+  phone             String?                   @unique
+  preferredLocale   String                    @default("en-IN")
+  marketingOptIn    Boolean                   @default(false)
+  isActive          Boolean                   @default(true)
+  createdAt         DateTime                  @default(now())
+  updatedAt         DateTime                  @updatedAt
 
+  adminProfile      AdminUser?
   bookingEnquiries  BookingEnquiry[]
   tableReservations TableReservationEnquiry[]
   testimonials      Testimonial[]
+  contactMessages   ContactMessage[]
 
+  @@index([email])
+  @@index([phone])
   @@map("users")
 }
 
 model AdminUser {
-  id           String    @id @default(cuid())
-  name         String
-  email        String    @unique
-  passwordHash String
-  role         AdminRole @default(STAFF)
-  isActive     Boolean   @default(true)
-  tokenVersion Int       @default(1)
-  lastLoginAt  DateTime?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id                   String                    @id @default(cuid())
+  userId               String?                   @unique
+  name                 String
+  email                String                    @unique
+  passwordHash         String
+  role                 AdminRole                 @default(STAFF)
+  isActive             Boolean                   @default(true)
+  lastLoginAt          DateTime?
+  createdAt            DateTime                  @default(now())
+  updatedAt            DateTime                  @updatedAt
 
-  handledRoomEnquiries    BookingEnquiry[]          @relation("HandledRoomEnquiries")
-  handledTableReservations TableReservationEnquiry[] @relation("HandledTableReservations")
-  handledContacts         ContactMessage[]          @relation("HandledContacts")
-  moderatedTestimonials   Testimonial[]             @relation("ModeratedTestimonials")
-  updatedAvailabilities   RoomAvailability[]        @relation("UpdatedAvailabilities")
-  uploadedGalleryImages   GalleryImage[]            @relation("UploadedGalleryImages")
-  updatedSettings         WebsiteSetting[]          @relation("UpdatedSettings")
+  user                 User?                     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  handledRoomEnquiries BookingEnquiry[]
+  handledReservations  TableReservationEnquiry[]
+  handledContacts      ContactMessage[]
+  moderatedReviews     Testimonial[]
+  uploadedImages       GalleryImage[]
+  updatedBusinessInfos BusinessInformation[]
+  updatedSettings      WebsiteSettings[]
 
+  @@index([role, isActive])
   @@map("admin_users")
 }
 
 model MenuCategory {
-  id           String   @id @default(cuid())
-  name         String   @unique
-  slug         String   @unique
-  description  String?
-  displayOrder Int      @default(0)
-  isFeatured   Boolean  @default(false)
-  isActive     Boolean  @default(true)
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id             String     @id @default(cuid())
+  name           String
+  slug           String     @unique
+  description    String?
+  imageUrl       String?
+  imageAlt       String?
+  slotKey        String?
+  displayOrder   Int        @default(0)
+  isActive       Boolean    @default(true)
+  isFeatured     Boolean    @default(false)
+  seoTitle       String?
+  seoDescription String?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
 
-  items MenuItem[]
+  items          MenuItem[]
 
   @@index([isActive, displayOrder])
   @@map("menu_categories")
 }
 
 model MenuItem {
-  id                      String       @id @default(cuid())
-  categoryId              String
-  name                    String
-  slug                    String       @unique
-  description             String
-  price                   Decimal?     @db.Decimal(10, 2)
-  priceNote               String?
-  currency                String       @default("INR")
-  imageUrl                String?
-  imageSlotKey            String?
-  isAvailable             Boolean      @default(true)
-  isFeatured              Boolean      @default(false)
-  isSpecialRecommendation Boolean      @default(false)
-  dietaryType             DietaryType  @default(VEG)
-  spiceLevel              String?
-  tags                    String[]     @default([])
-  prepTimeMinutes         Int?
-  isOrderableFuture       Boolean      @default(false)
-  displayOrder            Int          @default(0)
-  createdAt               DateTime     @default(now())
-  updatedAt               DateTime     @updatedAt
+  id                String       @id @default(cuid())
+  categoryId        String
+  name              String
+  slug              String       @unique
+  description       String?
+  priceInPaise      Int?
+  currency          String       @default("INR")
+  priceDisplayLabel String?
+  dietaryType       DietaryType  @default(VEG)
+  specialTags       String[]     @default([])
+  spiceLevel        Int?
+  isFeatured        Boolean      @default(false)
+  isRecommended     Boolean      @default(false)
+  isAvailable       Boolean      @default(true)
+  isOrderable       Boolean      @default(false)
+  prepTimeMinutes   Int?
+  taxRateBps        Int?
+  imageUrl          String?
+  imageAlt          String?
+  slotKey           String?
+  displayOrder      Int          @default(0)
+  seoTitle          String?
+  seoDescription    String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
 
-  category MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  category          MenuCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict)
 
   @@index([categoryId, isAvailable, displayOrder])
-  @@index([isFeatured, isSpecialRecommendation])
+  @@index([dietaryType])
+  @@index([isFeatured, isRecommended])
   @@map("menu_items")
 }
 
 model DiningArea {
-  id           String         @id @default(cuid())
-  name         String         @unique
-  slug         String         @unique
-  areaType     DiningAreaType
-  description  String
-  capacity     Int?
-  seatingNotes String?
-  features     String[]       @default([])
-  imageUrl     String?
-  imageSlotKey String?
-  isAc         Boolean        @default(false)
-  isActive     Boolean        @default(true)
-  displayOrder Int            @default(0)
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  id               String                    @id @default(cuid())
+  name             String
+  slug             String                    @unique
+  areaType         DiningAreaType
+  shortTagline     String?
+  description      String?
+  highlights       String[]                  @default([])
+  capacity         Int?
+  minPartySize     Int?
+  maxPartySize     Int?
+  isAirConditioned Boolean                   @default(false)
+  isReservable     Boolean                   @default(true)
+  isFeatured       Boolean                   @default(false)
+  isActive         Boolean                   @default(true)
+  imageUrl         String?
+  imageAlt         String?
+  slotKey          String?
+  displayOrder     Int                       @default(0)
+  seoTitle         String?
+  seoDescription   String?
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
 
-  tableReservations TableReservationEnquiry[]
+  reservations     TableReservationEnquiry[]
 
-  @@index([isActive, displayOrder])
+  @@index([areaType, isActive, displayOrder])
   @@map("dining_areas")
 }
 
 model Room {
-  id               String   @id @default(cuid())
-  name             String
-  roomNumber       String?  @unique
-  slug             String   @unique
-  description      String
-  isAc             Boolean  @default(true)
-  bedConfiguration String
-  maxOccupancy     Int?
-  totalUnits       Int?
-  facilities       String[] @default([])
-  photos           String[] @default([])
-  imageSlotKey     String?
-  pricePerNight    Decimal? @db.Decimal(10, 2)
-  priceNote        String?
-  isAvailable      Boolean  @default(true)
-  availabilityNote String?
-  isFeatured       Boolean  @default(false)
-  displayOrder     Int      @default(0)
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id                   String             @id @default(cuid())
+  name                 String
+  slug                 String             @unique
+  roomType             String
+  shortDescription     String?
+  description          String?
+  amenities            String[]           @default([])
+  bedConfiguration     String?
+  totalUnits           Int?
+  maxAdults            Int?
+  maxChildren          Int?
+  maxOccupancy         Int?
+  pricePerNightInPaise Int?
+  currency             String             @default("INR")
+  isAirConditioned     Boolean            @default(true)
+  isBookableOnline     Boolean            @default(false)
+  isFeatured           Boolean            @default(false)
+  isActive             Boolean            @default(true)
+  imageUrl             String?
+  imageAlt             String?
+  slotKey              String?
+  displayOrder         Int                @default(0)
+  seoTitle             String?
+  seoDescription       String?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
 
-  availabilities   RoomAvailability[]
-  bookingEnquiries BookingEnquiry[]
+  availability         RoomAvailability[]
+  enquiries            BookingEnquiry[]
 
-  @@index([isAvailable, isFeatured, displayOrder])
+  @@index([isActive, isFeatured, displayOrder])
   @@map("rooms")
 }
 
 model RoomAvailability {
-  id               String             @id @default(cuid())
-  roomId           String
-  date             DateTime           @db.Date
-  status           AvailabilityStatus @default(AVAILABLE)
-  unitsAvailable   Int?
-  notes            String?
-  updatedByAdminId String?
-  createdAt        DateTime           @default(now())
-  updatedAt        DateTime           @updatedAt
+  id                   String             @id @default(cuid())
+  roomId               String
+  date                 DateTime           @db.Date
+  status               AvailabilityStatus @default(AVAILABLE)
+  availableUnits       Int?
+  overridePriceInPaise Int?
+  notes                String?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
 
-  room           Room       @relation(fields: [roomId], references: [id], onDelete: Cascade)
-  updatedByAdmin AdminUser? @relation("UpdatedAvailabilities", fields: [updatedByAdminId], references: [id], onDelete: SetNull)
+  room                 Room               @relation(fields: [roomId], references: [id], onDelete: Cascade)
 
   @@unique([roomId, date])
-  @@index([date, status])
+  @@index([roomId, date, status])
   @@map("room_availability")
 }
 
 model BookingEnquiry {
-  id                  String        @id @default(cuid())
-  referenceCode       String        @unique
-  roomId              String?
-  userId              String?
-  guestName           String
-  contactNumber       String
-  guestEmail          String?
-  checkInDate         DateTime      @db.Date
-  checkOutDate        DateTime      @db.Date
-  guestsCount         Int
-  specialRequirements String?
-  status              EnquiryStatus @default(PENDING)
-  internalNotes       String?
-  handledByAdminId    String?
-  sourceChannel       String        @default("WEB")
-  createdAt           DateTime      @default(now())
-  updatedAt           DateTime      @updatedAt
+  id                    String        @id @default(cuid())
+  enquiryReference      String        @unique
+  roomId                String?
+  userId                String?
+  guestName             String
+  guestEmail            String?
+  guestPhone            String
+  checkInDate           DateTime      @db.Date
+  checkOutDate          DateTime      @db.Date
+  adultsCount           Int
+  childrenCount         Int           @default(0)
+  roomsRequested        Int           @default(1)
+  specialRequests       String?
+  estimatedTotalInPaise Int?
+  currency              String        @default("INR")
+  paymentIntentRef      String?
+  status                EnquiryStatus @default(PENDING)
+  internalNotes         String?
+  handledById           String?
+  dedupeHash            String
+  ipAddress             String?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
 
-  room           Room?      @relation(fields: [roomId], references: [id], onDelete: SetNull)
-  user           User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
-  handledByAdmin AdminUser? @relation("HandledRoomEnquiries", fields: [handledByAdminId], references: [id], onDelete: SetNull)
+  room                  Room?         @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  user                  User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  handledBy             AdminUser?    @relation(fields: [handledById], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@index([roomId, checkInDate, checkOutDate])
-  @@index([contactNumber, createdAt])
+  @@index([dedupeHash, createdAt])
   @@map("booking_enquiries")
 }
 
 model TableReservationEnquiry {
-  id                 String        @id @default(cuid())
-  referenceCode      String        @unique
-  diningAreaId       String?
-  userId             String?
-  guestName          String
-  contactNumber      String
-  guestEmail         String?
-  preferredDate      DateTime      @db.Date
-  preferredTime      String
-  guestsCount        Int
-  additionalRequests String?
-  status             EnquiryStatus @default(PENDING)
-  internalNotes      String?
-  handledByAdminId   String?
-  createdAt          DateTime      @default(now())
-  updatedAt          DateTime      @updatedAt
+  id                String        @id @default(cuid())
+  enquiryReference  String        @unique
+  diningAreaId      String?
+  userId            String?
+  guestName         String
+  guestEmail        String?
+  guestPhone        String
+  reservationDate   DateTime      @db.Date
+  preferredTimeSlot String
+  partySize         Int
+  occasion          String?
+  specialRequests   String?
+  status            EnquiryStatus @default(PENDING)
+  internalNotes     String?
+  handledById       String?
+  dedupeHash        String
+  ipAddress         String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
 
-  diningArea     DiningArea? @relation(fields: [diningAreaId], references: [id], onDelete: SetNull)
-  user           User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
-  handledByAdmin AdminUser?  @relation("HandledTableReservations", fields: [handledByAdminId], references: [id], onDelete: SetNull)
+  diningArea        DiningArea?   @relation(fields: [diningAreaId], references: [id], onDelete: SetNull)
+  user              User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  handledBy         AdminUser?    @relation(fields: [handledById], references: [id], onDelete: SetNull)
 
-  @@index([status, createdAt])
-  @@index([diningAreaId, preferredDate])
-  @@index([contactNumber, createdAt])
+  @@index([status, reservationDate])
+  @@index([diningAreaId, reservationDate])
+  @@index([dedupeHash, createdAt])
   @@map("table_reservation_enquiries")
 }
 
 model GalleryImage {
-  id                String          @id @default(cuid())
-  title             String
-  altText           String
-  caption           String?
-  category          GalleryCategory
-  imageUrl          String
-  storageKey        String?
-  imageSlotKey      String?
-  aspectRatio       String          @default("4:3")
-  width             Int?
-  height            Int?
-  isFeatured        Boolean         @default(false)
-  isActive          Boolean         @default(true)
-  displayOrder      Int             @default(0)
-  uploadedByAdminId String?
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
+  id              String          @id @default(cuid())
+  title           String
+  caption         String?
+  altText         String
+  category        GalleryCategory
+  slotKey         String?
+  imageUrl        String
+  storageProvider StorageProvider @default(PLACEHOLDER)
+  storageKey      String?
+  aspectRatio     String          @default("4:3")
+  width           Int?
+  height          Int?
+  isFeatured      Boolean         @default(false)
+  isPublished     Boolean         @default(true)
+  displayOrder    Int             @default(0)
+  uploadedById    String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
-  uploadedByAdmin AdminUser? @relation("UploadedGalleryImages", fields: [uploadedByAdminId], references: [id], onDelete: SetNull)
+  uploadedBy      AdminUser?      @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
 
-  @@index([category, isFeatured, isActive, displayOrder])
+  @@index([category, isPublished, displayOrder])
+  @@index([isFeatured, isPublished])
+  @@index([slotKey])
   @@map("gallery_images")
 }
 
 model Testimonial {
-  id                 String           @id @default(cuid())
-  guestName          String
-  guestLocation      String?
-  visitContext       String?
-  rating             Int?
-  comment            String
-  status             ModerationStatus @default(PENDING)
-  isFeatured         Boolean          @default(false)
-  userId             String?
-  moderatedByAdminId String?
-  moderatedAt        DateTime?
-  moderatorNotes     String?
-  createdAt          DateTime         @default(now())
-  updatedAt          DateTime         @updatedAt
+  id              String           @id @default(cuid())
+  userId          String?
+  guestName       String
+  guestLocation   String?
+  visitContext    String?
+  rating          Int
+  title           String?
+  comment         String
+  status          ModerationStatus @default(PENDING)
+  isFeatured      Boolean          @default(false)
+  moderationNotes String?
+  moderatedById   String?
+  moderatedAt     DateTime?
+  ipAddress       String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
 
-  user             User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
-  moderatedByAdmin AdminUser? @relation("ModeratedTestimonials", fields: [moderatedByAdminId], references: [id], onDelete: SetNull)
+  user            User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+  moderatedBy     AdminUser?       @relation(fields: [moderatedById], references: [id], onDelete: SetNull)
 
   @@index([status, isFeatured, createdAt])
+  @@index([rating])
   @@map("testimonials")
 }
 
@@ -348,13 +402,14 @@ model Promotion {
   id            String        @id @default(cuid())
   title         String
   slug          String        @unique
-  subtitle      String?
-  description   String
   badgeText     String?
-  promotionType PromotionType @default(GENERAL)
+  summary       String
+  description   String?
+  promoType     PromotionType @default(DINING)
+  promoCode     String?
+  discountLabel String?
   imageUrl      String?
-  ctaLabel      String?
-  ctaHref       String?
+  imageAlt      String?
   startsAt      DateTime?
   endsAt        DateTime?
   isActive      Boolean       @default(true)
@@ -363,55 +418,65 @@ model Promotion {
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
-  @@index([isActive, isFeatured, startsAt, endsAt])
+  @@index([isActive, isFeatured, displayOrder])
+  @@index([startsAt, endsAt])
   @@map("promotions")
 }
 
 model ContactMessage {
-  id               String        @id @default(cuid())
-  referenceCode    String        @unique
-  senderName       String
-  contactNumber    String?
-  email            String?
-  subject          String?
-  message          String
-  status           EnquiryStatus @default(PENDING)
-  internalNotes    String?
-  handledByAdminId String?
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  id            String        @id @default(cuid())
+  userId        String?
+  senderName    String
+  senderEmail   String?
+  senderPhone   String?
+  subject       String
+  message       String
+  enquiryTopic  String?
+  status        EnquiryStatus @default(PENDING)
+  internalNotes String?
+  handledById   String?
+  ipAddress     String?
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
-  handledByAdmin AdminUser? @relation("HandledContacts", fields: [handledByAdminId], references: [id], onDelete: SetNull)
+  user          User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  handledBy     AdminUser?    @relation(fields: [handledById], references: [id], onDelete: SetNull)
 
   @@index([status, createdAt])
   @@map("contact_messages")
 }
 
 model BusinessInformation {
-  id                  String   @id @default("primary")
-  name                String   @default("Relax")
-  tagline             String
-  storySummary        String
-  addressLine         String
-  locality            String   @default("Tehatta")
-  district            String   @default("Nadia")
-  state               String   @default("West Bengal")
-  country             String   @default("India")
+  id                  String     @id @default(cuid())
+  singletonKey        String     @unique @default("default")
+  businessName        String     @default("Relax")
+  tagline             String?
+  shortIntro          String?
+  aboutStory          String?
+  addressLine         String?
+  locality            String     @default("Tehatta")
+  district            String     @default("Nadia")
+  state               String     @default("West Bengal")
+  country             String     @default("India")
   postalCode          String?
-  phonePrimary        String?
-  phoneSecondary      String?
+  primaryPhone        String?
+  secondaryPhone      String?
   whatsappNumber      String?
-  emailPublic         String?
-  openingHoursSummary String?
-  openingHoursJson    Json?
+  publicEmail         String?
   googleMapsUrl       String?
   googleMapsEmbedUrl  String?
   latitude            Float?
   longitude           Float?
-  hasBarSpace         Boolean  @default(true)
-  barNote             String?
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  openingHours        Json       @default("[]")
+  barSocialSummary    String?
+  barSocialDisclaimer String?
+  checkInTime         String?
+  checkOutTime        String?
+  updatedById         String?
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  updatedBy           AdminUser? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@map("business_information")
 }
@@ -420,7 +485,8 @@ model SocialLink {
   id           String         @id @default(cuid())
   platform     SocialPlatform
   label        String
-  url          String
+  url          String?
+  handle       String?
   isActive     Boolean        @default(true)
   displayOrder Int            @default(0)
   createdAt    DateTime       @default(now())
@@ -430,18 +496,20 @@ model SocialLink {
   @@map("social_links")
 }
 
-model WebsiteSetting {
-  id               String   @id @default(cuid())
-  key              String   @unique
-  category         String
-  valueJson        Json
-  description      String?
-  isPublic         Boolean  @default(true)
-  updatedByAdminId String?
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+model WebsiteSettings {
+  id          String          @id @default(cuid())
+  key         String          @unique
+  value       Json
+  category    SettingCategory @default(HOMEPAGE)
+  description String?
+  isPublic    Boolean         @default(true)
+  adminOnly   Boolean         @default(false)
+  updatedById String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
 
-  updatedByAdmin AdminUser? @relation("UpdatedSettings", fields: [updatedByAdminId], references: [id], onDelete: SetNull)
+  updatedBy   AdminUser?      @relation(fields: [updatedById], references: [id], onDelete: SetNull)
 
+  @@index([category, isPublic])
   @@map("website_settings")
 }

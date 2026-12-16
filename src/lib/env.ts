@@ -1,82 +1,118 @@
-import { z } from "zod";
+import path from "node:path";
 
-const envSchema = z.object({
-  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  DATABASE_URL: z
-    .string()
-    .min(1)
-    .default("postgresql://postgres:postgres@127.0.0.1:55432/postgres?sslmode=disable"),
-  AUTH_SECRET: z.string().optional().default(""),
-  LOCAL_UPLOAD_DIR: z.string().min(1).default("./storage/uploads"),
-  CLOUDINARY_CLOUD_NAME: z.string().optional().default(""),
-  CLOUDINARY_API_KEY: z.string().optional().default(""),
-  CLOUDINARY_API_SECRET: z.string().optional().default(""),
-  CLOUDINARY_FOLDER: z.string().min(1).default("relax-hospitality"),
-  NEXT_PUBLIC_SITE_URL: z.string().min(1).default("http://localhost:3000"),
-  RATE_LIMIT_FORM_MAX: z.coerce.number().int().positive().default(5),
-  RATE_LIMIT_FORM_WINDOW_MS: z.coerce.number().int().positive().default(600_000),
-  RATE_LIMIT_LOGIN_MAX: z.coerce.number().int().positive().default(10),
-  RATE_LIMIT_LOGIN_WINDOW_MS: z.coerce.number().int().positive().default(900_000),
-});
+const DEV_AUTH_SECRET_FALLBACK =
+  "relax-tehatta-local-dev-auth-secret-change-in-production-2026";
 
-export type AppEnv = z.infer<typeof envSchema>;
+export const DEFAULT_LOCAL_DATABASE_URL =
+  "postgresql://postgres:postgres@127.0.0.1:55432/postgres?sslmode=disable";
 
-const DEV_FALLBACK_AUTH_SECRET = "relax-dev-only-insecure-secret-change-in-production-2026";
+function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
 
-let warnedMissingSecret = false;
+export function getDatabaseUrl(): string {
+  const raw = process.env.DATABASE_URL?.trim();
+  return raw && raw.length > 0 ? raw : DEFAULT_LOCAL_DATABASE_URL;
+}
 
-export function getEnv(): AppEnv {
-  return envSchema.parse({
-    NODE_ENV: process.env.NODE_ENV,
-    DATABASE_URL: process.env.DATABASE_URL,
-    AUTH_SECRET: process.env.AUTH_SECRET,
-    LOCAL_UPLOAD_DIR: process.env.LOCAL_UPLOAD_DIR,
-    CLOUDINARY_CLOUD_NAME: process.env.CLOUDINARY_CLOUD_NAME,
-    CLOUDINARY_API_KEY: process.env.CLOUDINARY_API_KEY,
-    CLOUDINARY_API_SECRET: process.env.CLOUDINARY_API_SECRET,
-    CLOUDINARY_FOLDER: process.env.CLOUDINARY_FOLDER,
-    NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
-    RATE_LIMIT_FORM_MAX: process.env.RATE_LIMIT_FORM_MAX,
-    RATE_LIMIT_FORM_WINDOW_MS: process.env.RATE_LIMIT_FORM_WINDOW_MS,
-    RATE_LIMIT_LOGIN_MAX: process.env.RATE_LIMIT_LOGIN_MAX,
-    RATE_LIMIT_LOGIN_WINDOW_MS: process.env.RATE_LIMIT_LOGIN_WINDOW_MS,
-  });
+export function isLocalPgliteUrl(databaseUrl: string): boolean {
+  if (process.env.LOCAL_PG_ACTIVE === "true" || process.env.LOCAL_PG_ACTIVE === "1") {
+    return true;
+  }
+
+  try {
+    const parsed = new URL(databaseUrl);
+    const host = parsed.hostname.toLowerCase();
+    const isLoopback = host === "127.0.0.1" || host === "localhost";
+    if (!isLoopback) return false;
+
+    const port = Number.parseInt(parsed.port || "5432", 10);
+    const configuredLocalPort = parsePositiveInt(process.env.LOCAL_PG_PORT, 55432);
+    const configuredTestPort = parsePositiveInt(process.env.LOCAL_PG_TEST_PORT, 55433);
+
+    if (port === configuredLocalPort || port === configuredTestPort) {
+      return true;
+    }
+
+    // Non-standard local PGlite ephemeral ports in 55432-65535
+    return port >= 55432 && port <= 65535;
+  } catch {
+    return false;
+  }
+}
+
+export function getPgPoolMax(databaseUrl = getDatabaseUrl()): number {
+  const explicit = process.env.PG_POOL_MAX?.trim();
+  if (explicit) {
+    return parsePositiveInt(explicit, 2);
+  }
+  return isLocalPgliteUrl(databaseUrl) ? 2 : 10;
 }
 
 export function getAuthSecret(): string {
-  const current = getEnv();
-  const raw = current.AUTH_SECRET.trim();
+  const raw = process.env.AUTH_SECRET?.trim() ?? "";
+  const isProd = process.env.NODE_ENV === "production";
+  const isBuildPhase = process.env.NEXT_PHASE === "phase-production-build";
 
-  if (raw.length >= 16) {
+  if (isProd && !isBuildPhase) {
+    if (raw.length < 32) {
+      throw new Error(
+        "AUTH_SECRET environment variable must be configured with at least 32 characters in production."
+      );
+    }
     return raw;
   }
 
-  if (current.NODE_ENV === "production") {
-    throw new Error("AUTH_SECRET must be configured with at least 16 characters in production.");
-  }
-
-  if (!warnedMissingSecret) {
-    warnedMissingSecret = true;
-    console.warn(
-      JSON.stringify({
-        level: "warn",
-        message: "AUTH_SECRET is not set; using development-only fallback secret.",
-      })
-    );
-  }
-
-  return DEV_FALLBACK_AUTH_SECRET;
+  return raw.length >= 32 ? raw : DEV_AUTH_SECRET_FALLBACK;
 }
 
-export function isCloudinaryConfigured(): boolean {
-  const current = getEnv();
-  return Boolean(
-    current.CLOUDINARY_CLOUD_NAME.trim() &&
-      current.CLOUDINARY_API_KEY.trim() &&
-      current.CLOUDINARY_API_SECRET.trim()
-  );
+export function getUploadStorageDir(): string {
+  const configured = process.env.UPLOAD_STORAGE_DIR?.trim();
+  return path.resolve(process.cwd(), configured && configured.length > 0 ? configured : "./storage/uploads");
 }
 
-export function getStorageMode(): "cloudinary" | "local" {
-  return isCloudinaryConfigured() ? "cloudinary" : "local";
+export function getMaxUploadBytes(): number {
+  return parsePositiveInt(process.env.MAX_UPLOAD_BYTES, 5 * 1024 * 1024);
+}
+
+export function getCloudinaryConfig(): {
+  enabled: boolean;
+  cloudName: string;
+  apiKey: string;
+  apiSecret: string;
+} {
+  const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim() ?? "";
+  const apiKey = process.env.CLOUDINARY_API_KEY?.trim() ?? "";
+  const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim() ?? "";
+
+  return {
+    enabled: Boolean(cloudName && apiKey && apiSecret),
+    cloudName,
+    apiKey,
+    apiSecret,
+  };
+}
+
+export function getStorageMode(): "local" | "cloudinary" {
+  return getCloudinaryConfig().enabled ? "cloudinary" : "local";
+}
+
+export function getRateLimitConfig(): {
+  windowMs: number;
+  formMax: number;
+  loginMax: number;
+} {
+  return {
+    windowMs: parsePositiveInt(process.env.RATE_LIMIT_WINDOW_MS, 900_000),
+    formMax: parsePositiveInt(process.env.RATE_LIMIT_FORM_MAX, 10),
+    loginMax: parsePositiveInt(process.env.RATE_LIMIT_LOGIN_MAX, 10),
+  };
+}
+
+export function getSiteUrl(): string {
+  const raw = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (!raw) return "http://localhost:3000";
+  return raw.replace(/\/+$/, "");
 }

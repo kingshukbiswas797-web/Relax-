@@ -1,319 +1,366 @@
-import type { ImageSlotKey, ResolvedImageSlot } from "@/lib/image-slots";
+import type {
+  AdminRole,
+  AvailabilityStatus,
+  DietaryType,
+  DiningAreaType,
+  EnquiryStatus,
+  GalleryCategory,
+  ModerationStatus,
+  PromotionType,
+  SettingCategory,
+  SocialPlatform,
+  StorageProvider,
+} from "@prisma/client";
+import type {
+  BarSocialConfig,
+  HeroContentConfig,
+  HomepageSectionsConfig,
+  ImageSlotOverridesMap,
+  OpeningHourEntry,
+  SeoGlobalConfig,
+} from "@/components/sections/public-types";
 
-export type AdminRole = "ADMIN" | "STAFF";
-export type DietaryType = "VEG" | "NON_VEG" | "VEGAN" | "EGG";
-export type DiningAreaType = "AC_DINING" | "INDOOR_DINING" | "COTTAGE_DINING" | "GARDEN_LAWN";
-export type AvailabilityStatus = "AVAILABLE" | "BOOKED" | "BLOCKED" | "ENQUIRY_HOLD";
-export type EnquiryStatus = "PENDING" | "CONTACTED" | "CONFIRMED" | "CANCELLED" | "RESOLVED";
-export type GalleryCategory =
-  | "FOOD"
-  | "BIRYANI"
-  | "RESTAURANT_INTERIORS"
-  | "AC_DINING"
-  | "COTTAGE_SEATING"
-  | "GARDEN"
-  | "LAWN"
-  | "ROOMS"
-  | "EXTERIOR";
-export type ModerationStatus = "PENDING" | "APPROVED" | "REJECTED";
-export type PromotionType = "DINING" | "SEASONAL" | "STAY" | "EVENT" | "GENERAL";
-export type SocialPlatform =
-  | "INSTAGRAM"
-  | "FACEBOOK"
-  | "WHATSAPP"
-  | "GOOGLE_MAPS"
-  | "YOUTUBE"
-  | "X"
-  | "WEBSITE";
+export type AdminSessionUser = {
+  id: string;
+  name: string;
+  email: string;
+  role: AdminRole;
+};
+
+export type ActionFieldErrors = Record<string, string>;
+
+export type ActionErrorPayload = {
+  code: string;
+  message: string;
+  fieldErrors?: ActionFieldErrors;
+};
+
+export type ActionResult<T> =
+  | { ok: true; data: T; message?: string }
+  | { ok: false; error: ActionErrorPayload };
 
 export type AdminTabKey =
   | "overview"
+  | "enquiries"
   | "menu"
   | "rooms"
   | "dining"
-  | "enquiries"
   | "gallery"
   | "reviews"
   | "promotions"
   | "settings"
   | "users";
 
-export interface AdminProfile {
-  id: string;
-  name: string;
-  email: string;
-  role: AdminRole;
-}
+export type AdminMetrics = {
+  categoriesCount: number;
+  menuItemsCount: number;
+  diningAreasCount: number;
+  roomsCount: number;
+  galleryImagesCount: number;
+  activePromotionsCount: number;
+  pendingRoomEnquiries: number;
+  pendingTableReservations: number;
+  pendingTestimonials: number;
+  pendingContactMessages: number;
+  totalRoomEnquiries: number;
+  totalTableReservations: number;
+  totalApprovedTestimonials: number;
+};
 
-export interface AdminOverviewData {
-  counts: {
-    pendingRoomEnquiries: number;
-    pendingTableReservations: number;
-    pendingTestimonials: number;
-    pendingContactMessages: number;
-    totalMenuItems: number;
-    totalRooms: number;
-    totalDiningAreas: number;
-    totalGalleryImages: number;
-  };
-  storageMode: "cloudinary" | "local";
-  admin: AdminProfile;
-}
-
-export interface PaginationMeta {
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-}
-
-export interface MenuCategoryDTO {
+export type AdminMenuCategoryRow = {
   id: string;
   name: string;
   slug: string;
   description: string | null;
+  imageUrl: string | null;
+  imageAlt: string | null;
+  slotKey: string | null;
   displayOrder: number;
-  isFeatured: boolean;
   isActive: boolean;
-  itemCount?: number;
-  _count?: { items: number };
-}
+  isFeatured: boolean;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  itemCount: number;
+  updatedAt: string;
+};
 
-export interface MenuItemDTO {
+export type AdminMenuItemRow = {
   id: string;
   categoryId: string;
+  categoryName: string;
   name: string;
   slug: string;
-  description: string;
-  price: number | null;
-  priceNote: string | null;
+  description: string | null;
+  priceInPaise: number | null;
   currency: string;
-  imageUrl: string | null;
-  imageSlotKey: string | null;
-  isAvailable: boolean;
-  isFeatured: boolean;
-  isSpecialRecommendation: boolean;
+  priceDisplayLabel: string | null;
   dietaryType: DietaryType;
-  spiceLevel: string | null;
-  tags: string[];
-  prepTimeMinutes: number | null;
-  isOrderableFuture: boolean;
-  displayOrder: number;
-  category?: {
-    id: string;
-    name: string;
-    slug: string;
-    isFeatured: boolean;
-    isActive: boolean;
-  };
-}
-
-export interface RoomDTO {
-  id: string;
-  name: string;
-  roomNumber: string | null;
-  slug: string;
-  description: string;
-  isAc: boolean;
-  bedConfiguration: string;
-  maxOccupancy: number | null;
-  totalUnits: number | null;
-  facilities: string[];
-  photos: string[];
-  imageSlotKey: string | null;
-  pricePerNight: number | null;
-  priceNote: string | null;
-  isAvailable: boolean;
-  availabilityNote: string | null;
+  specialTags: string[];
+  spiceLevel: number | null;
   isFeatured: boolean;
+  isRecommended: boolean;
+  isAvailable: boolean;
+  isOrderable: boolean;
+  prepTimeMinutes: number | null;
+  taxRateBps: number | null;
+  imageUrl: string | null;
+  imageAlt: string | null;
+  slotKey: string | null;
   displayOrder: number;
-}
+  seoTitle: string | null;
+  seoDescription: string | null;
+  updatedAt: string;
+};
 
-export interface RoomAvailabilityRowDTO {
-  id: string;
-  roomId: string;
-  date: string;
-  status: AvailabilityStatus;
-  unitsAvailable: number | null;
-  notes: string | null;
-}
-
-export interface DiningAreaDTO {
+export type AdminDiningAreaRow = {
   id: string;
   name: string;
   slug: string;
   areaType: DiningAreaType;
-  description: string;
+  shortTagline: string | null;
+  description: string | null;
+  highlights: string[];
   capacity: number | null;
-  seatingNotes: string | null;
-  features: string[];
-  imageUrl: string | null;
-  imageSlotKey: string | null;
-  isAc: boolean;
+  minPartySize: number | null;
+  maxPartySize: number | null;
+  isAirConditioned: boolean;
+  isReservable: boolean;
+  isFeatured: boolean;
   isActive: boolean;
+  imageUrl: string | null;
+  imageAlt: string | null;
+  slotKey: string | null;
   displayOrder: number;
-}
+  seoTitle: string | null;
+  seoDescription: string | null;
+  updatedAt: string;
+};
 
-export interface RoomEnquiryDTO {
+export type AdminRoomAvailabilityRow = {
   id: string;
-  referenceCode: string;
+  roomId: string;
+  date: string;
+  status: AvailabilityStatus;
+  availableUnits: number | null;
+  overridePriceInPaise: number | null;
+  notes: string | null;
+};
+
+export type AdminRoomRow = {
+  id: string;
+  name: string;
+  slug: string;
+  roomType: string;
+  shortDescription: string | null;
+  description: string | null;
+  amenities: string[];
+  bedConfiguration: string | null;
+  totalUnits: number | null;
+  maxAdults: number | null;
+  maxChildren: number | null;
+  maxOccupancy: number | null;
+  pricePerNightInPaise: number | null;
+  currency: string;
+  isAirConditioned: boolean;
+  isBookableOnline: boolean;
+  isFeatured: boolean;
+  isActive: boolean;
+  imageUrl: string | null;
+  imageAlt: string | null;
+  slotKey: string | null;
+  displayOrder: number;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  updatedAt: string;
+  availability: AdminRoomAvailabilityRow[];
+};
+
+export type AdminBookingEnquiryRow = {
+  id: string;
+  enquiryReference: string;
   roomId: string | null;
+  roomName: string | null;
   guestName: string;
-  contactNumber: string;
   guestEmail: string | null;
+  guestPhone: string;
   checkInDate: string;
   checkOutDate: string;
-  guestsCount: number;
-  specialRequirements: string | null;
+  adultsCount: number;
+  childrenCount: number;
+  roomsRequested: number;
+  specialRequests: string | null;
+  estimatedTotalInPaise: number | null;
+  currency: string;
   status: EnquiryStatus;
   internalNotes: string | null;
-  handledByAdminId: string | null;
-  sourceChannel: string;
+  handledByName: string | null;
   createdAt: string;
   updatedAt: string;
-  room?: { id: string; name: string; slug: string } | null;
-  handledByAdmin?: { id: string; name: string; email: string; role: AdminRole } | null;
-}
+};
 
-export interface TableReservationDTO {
+export type AdminTableReservationRow = {
   id: string;
-  referenceCode: string;
+  enquiryReference: string;
   diningAreaId: string | null;
+  diningAreaName: string | null;
   guestName: string;
-  contactNumber: string;
   guestEmail: string | null;
-  preferredDate: string;
-  preferredTime: string;
-  guestsCount: number;
-  additionalRequests: string | null;
+  guestPhone: string;
+  reservationDate: string;
+  preferredTimeSlot: string;
+  partySize: number;
+  occasion: string | null;
+  specialRequests: string | null;
   status: EnquiryStatus;
   internalNotes: string | null;
-  handledByAdminId: string | null;
+  handledByName: string | null;
   createdAt: string;
   updatedAt: string;
-  diningArea?: { id: string; name: string; slug: string; areaType: DiningAreaType } | null;
-  handledByAdmin?: { id: string; name: string; email: string; role: AdminRole } | null;
-}
+};
 
-export interface ContactMessageDTO {
+export type AdminContactMessageRow = {
   id: string;
-  referenceCode: string;
   senderName: string;
-  contactNumber: string | null;
-  email: string | null;
-  subject: string | null;
+  senderEmail: string | null;
+  senderPhone: string | null;
+  subject: string;
   message: string;
+  enquiryTopic: string | null;
   status: EnquiryStatus;
   internalNotes: string | null;
-  handledByAdminId: string | null;
+  handledByName: string | null;
   createdAt: string;
   updatedAt: string;
-  handledByAdmin?: { id: string; name: string; email: string; role: AdminRole } | null;
-}
+};
 
-export interface GalleryImageDTO {
+export type AdminGalleryImageRow = {
   id: string;
   title: string;
-  altText: string;
   caption: string | null;
+  altText: string;
   category: GalleryCategory;
+  slotKey: string | null;
   imageUrl: string;
+  storageProvider: StorageProvider;
   storageKey: string | null;
-  imageSlotKey: string | null;
   aspectRatio: string;
   width: number | null;
   height: number | null;
   isFeatured: boolean;
-  isActive: boolean;
+  isPublished: boolean;
   displayOrder: number;
-  createdAt: string;
+  uploadedByName: string | null;
   updatedAt: string;
-}
+};
 
-export interface TestimonialDTO {
+export type AdminTestimonialRow = {
   id: string;
   guestName: string;
   guestLocation: string | null;
   visitContext: string | null;
-  rating: number | null;
+  rating: number;
+  title: string | null;
   comment: string;
   status: ModerationStatus;
   isFeatured: boolean;
-  moderatorNotes: string | null;
-  moderatedByAdminId: string | null;
+  moderationNotes: string | null;
+  moderatedByName: string | null;
   moderatedAt: string | null;
   createdAt: string;
-  updatedAt: string;
-}
+};
 
-export interface PromotionDTO {
+export type AdminPromotionRow = {
   id: string;
   title: string;
   slug: string;
-  subtitle: string | null;
-  description: string;
   badgeText: string | null;
-  promotionType: PromotionType;
+  summary: string;
+  description: string | null;
+  promoType: PromotionType;
+  promoCode: string | null;
+  discountLabel: string | null;
   imageUrl: string | null;
-  ctaLabel: string | null;
-  ctaHref: string | null;
+  imageAlt: string | null;
   startsAt: string | null;
   endsAt: string | null;
   isActive: boolean;
   isFeatured: boolean;
   displayOrder: number;
-}
+  updatedAt: string;
+};
 
-export interface BusinessInfoDTO {
-  id: string;
-  name: string;
-  tagline: string;
-  storySummary: string;
-  addressLine: string;
+export type AdminBusinessInfo = {
+  businessName: string;
+  tagline: string | null;
+  shortIntro: string | null;
+  aboutStory: string | null;
+  addressLine: string | null;
   locality: string;
   district: string;
   state: string;
   country: string;
   postalCode: string | null;
-  phonePrimary: string | null;
-  phoneSecondary: string | null;
+  primaryPhone: string | null;
+  secondaryPhone: string | null;
   whatsappNumber: string | null;
-  emailPublic: string | null;
-  openingHoursSummary: string | null;
+  publicEmail: string | null;
   googleMapsUrl: string | null;
   googleMapsEmbedUrl: string | null;
   latitude: number | null;
   longitude: number | null;
-  hasBarSpace: boolean;
-  barNote: string | null;
-}
+  openingHours: OpeningHourEntry[];
+  barSocialSummary: string | null;
+  barSocialDisclaimer: string | null;
+  checkInTime: string | null;
+  checkOutTime: string | null;
+};
 
-export interface SocialLinkDTO {
+export type AdminSocialLinkRow = {
   id: string;
   platform: SocialPlatform;
   label: string;
-  url: string;
+  url: string | null;
+  handle: string | null;
   isActive: boolean;
   displayOrder: number;
-}
+};
 
-export interface WebsiteSettingDTO {
+export type OrderingConfig = {
+  onlineOrderingEnabled: boolean;
+  onlinePaymentsEnabled: boolean;
+  currency: string;
+};
+
+export type OperationalFlagsConfig = {
+  enquiriesRequireManualConfirmation: boolean;
+  allowOnlineTableConfirmation: boolean;
+  allowOnlineRoomConfirmation: boolean;
+};
+
+export type AdminWebsiteSettingRow = {
   id: string;
   key: string;
-  category: string;
-  valueJson: unknown;
+  category: SettingCategory;
   description: string | null;
   isPublic: boolean;
-}
+  adminOnly: boolean;
+  updatedAt: string;
+};
 
-export interface SettingsPayloadDTO {
-  businessInfo: BusinessInfoDTO | null;
-  socialLinks: SocialLinkDTO[];
-  websiteSettings: WebsiteSettingDTO[];
-  imageSlots: Record<ImageSlotKey, ResolvedImageSlot>;
-}
+export type AdminSettingsSnapshot = {
+  businessInfo: AdminBusinessInfo;
+  socialLinks: AdminSocialLinkRow[];
+  heroContent: HeroContentConfig;
+  homepageSections: HomepageSectionsConfig;
+  barSocialConfig: BarSocialConfig;
+  imageSlotOverrides: ImageSlotOverridesMap;
+  seoGlobal: SeoGlobalConfig | null;
+  orderingConfig: OrderingConfig | null;
+  operationalFlags: OperationalFlagsConfig | null;
+  rawSettingsMeta: AdminWebsiteSettingRow[];
+};
 
-export interface AdminUserDTO {
+export type AdminUserRow = {
   id: string;
   name: string;
   email: string;
@@ -322,4 +369,29 @@ export interface AdminUserDTO {
   lastLoginAt: string | null;
   createdAt: string;
   updatedAt: string;
-}
+};
+
+export type UploadedMediaPayload = {
+  url: string;
+  storageProvider: StorageProvider;
+  storageKey: string;
+  mimeType: string;
+  sizeBytes: number;
+};
+
+export type AdminDashboardSnapshot = {
+  currentUser: AdminSessionUser;
+  metrics: AdminMetrics;
+  categories: AdminMenuCategoryRow[];
+  menuItems: AdminMenuItemRow[];
+  diningAreas: AdminDiningAreaRow[];
+  rooms: AdminRoomRow[];
+  bookingEnquiries: AdminBookingEnquiryRow[];
+  tableReservations: AdminTableReservationRow[];
+  contactMessages: AdminContactMessageRow[];
+  galleryImages: AdminGalleryImageRow[];
+  testimonials: AdminTestimonialRow[];
+  promotions: AdminPromotionRow[];
+  settings: AdminSettingsSnapshot;
+  adminUsers: AdminUserRow[];
+};

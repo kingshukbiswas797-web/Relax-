@@ -1,288 +1,424 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockPrisma } = vi.hoisted(() => ({
-  mockPrisma: {
+const mockRoomFindUnique = vi.fn();
+const mockRoomAvailabilityFindMany = vi.fn();
+const mockBookingEnquiryFindFirst = vi.fn();
+const mockBookingEnquiryCreate = vi.fn();
+const mockDiningAreaFindUnique = vi.fn();
+const mockTableReservationFindFirst = vi.fn();
+const mockTableReservationCreate = vi.fn();
+
+vi.mock("@/lib/db", () => ({
+  prisma: {
     room: {
-      findUnique: vi.fn(),
+      findUnique: (...args: unknown[]) => mockRoomFindUnique(...args),
     },
     roomAvailability: {
-      findMany: vi.fn(),
-      findFirst: vi.fn(),
-    },
-    diningArea: {
-      findUnique: vi.fn(),
+      findMany: (...args: unknown[]) => mockRoomAvailabilityFindMany(...args),
     },
     bookingEnquiry: {
-      findFirst: vi.fn(),
-      create: vi.fn(),
+      findFirst: (...args: unknown[]) => mockBookingEnquiryFindFirst(...args),
+      create: (...args: unknown[]) => mockBookingEnquiryCreate(...args),
+    },
+    diningArea: {
+      findUnique: (...args: unknown[]) => mockDiningAreaFindUnique(...args),
     },
     tableReservationEnquiry: {
-      findFirst: vi.fn(),
-      create: vi.fn(),
+      findFirst: (...args: unknown[]) => mockTableReservationFindFirst(...args),
+      create: (...args: unknown[]) => mockTableReservationCreate(...args),
     },
-    $transaction: vi.fn(),
   },
 }));
 
-vi.mock("@/lib/db", () => ({
-  prisma: mockPrisma,
-}));
-
 import {
-  checkRoomDateAvailability,
+  calculateNights,
+  checkRoomAvailabilityRange,
+  computeRoomEnquiryDedupeHash,
+  computeTableReservationDedupeHash,
   createRoomBookingEnquiry,
   createTableReservationEnquiry,
-  formatUtcDateOnly,
-  generateReferenceCode,
-  getTodayIstDateString,
-  parseStrictDateOnly,
+  enumerateDateRange,
+  getTodayIST,
+  isValidIsoDate,
+  validateReservationDateIST,
+  validateStayDateRange,
 } from "@/lib/booking-engine";
 
-describe("booking-engine — strict date parsing & Asia/Kolkata IST helpers", () => {
-  it("parses strict YYYY-MM-DD strings to exact UTC midnight", () => {
-    const parsed = parseStrictDateOnly("2026-12-25");
-    expect(parsed.toISOString()).toBe("2026-12-25T00:00:00.000Z");
-    expect(formatUtcDateOnly(parsed)).toBe("2026-12-25");
-
-    // Leap day in leap year 2028
-    expect(parseStrictDateOnly("2028-02-29").toISOString()).toBe("2028-02-29T00:00:00.000Z");
-  });
-
-  it("rejects malformed and non-existent calendar dates", () => {
-    expect(() => parseStrictDateOnly("2026/12/25")).toThrow();
-    expect(() => parseStrictDateOnly("2026-2-5")).toThrow();
-    expect(() => parseStrictDateOnly("2026-02-29")).toThrow(); // 2026 is not a leap year
-    expect(() => parseStrictDateOnly("2026-04-31")).toThrow();
-    expect(() => parseStrictDateOnly("2026-13-01")).toThrow();
-    expect(() => parseStrictDateOnly("not-a-date")).toThrow();
-  });
-
-  it("computes Asia/Kolkata (+05:30) date accurately across UTC midnight boundary", () => {
-    // 18:29:59 UTC == 23:59:59 IST on the same day
-    expect(getTodayIstDateString(new Date("2026-06-15T18:29:59.000Z"))).toBe("2026-06-15");
-    // 18:30:00 UTC == 00:00:00 IST on the next day
-    expect(getTodayIstDateString(new Date("2026-06-15T18:30:00.000Z"))).toBe("2026-06-16");
-  });
-
-  it("generates reference codes with prefix and IST date", () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-08-10T18:30:00.000Z")); // 2026-08-11 IST
-    expect(generateReferenceCode("RM")).toMatch(/^RLX-RM-20260811-[A-F0-9]{6}$/);
-    expect(generateReferenceCode("TB")).toMatch(/^RLX-TB-20260811-[A-F0-9]{6}$/);
-    expect(generateReferenceCode("CT")).toMatch(/^RLX-CT-20260811-[A-F0-9]{6}$/);
-    vi.useRealTimers();
-  });
-});
-
-describe("booking-engine — room availability & booking/table validation", () => {
+describe("IST date & range validation", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
     vi.useFakeTimers();
-    // 2026-07-01 04:30 UTC == 2026-07-01 10:00 IST
-    vi.setSystemTime(new Date("2026-07-01T04:30:00.000Z"));
-
-    mockPrisma.$transaction.mockImplementation(async (fn: (tx: typeof mockPrisma) => unknown) =>
-      fn(mockPrisma)
-    );
+    // 2026-06-10 20:00 UTC = 2026-06-11 01:30 IST
+    vi.setSystemTime(new Date("2026-06-10T20:00:00.000Z"));
   });
 
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it("rejects past check-in, checkOut <= checkIn, and stays over 30 nights", async () => {
-    await expect(
-      checkRoomDateAvailability({
-        roomId: "room-1",
-        checkInDateStr: "2026-06-30",
-        checkOutDateStr: "2026-07-02",
-      })
-    ).rejects.toMatchObject({ code: "INVALID_DATE_RANGE", status: 400 });
-
-    await expect(
-      checkRoomDateAvailability({
-        roomId: "room-1",
-        checkInDateStr: "2026-07-05",
-        checkOutDateStr: "2026-07-05",
-      })
-    ).rejects.toMatchObject({ code: "INVALID_DATE_RANGE", status: 400 });
-
-    await expect(
-      checkRoomDateAvailability({
-        roomId: "room-1",
-        checkInDateStr: "2026-07-01",
-        checkOutDateStr: "2026-08-01", // 31 nights
-      })
-    ).rejects.toMatchObject({ code: "INVALID_DATE_RANGE", status: 400 });
+  it("computes today in Asia/Kolkata (IST)", () => {
+    expect(getTodayIST()).toBe("2026-06-11");
   });
 
-  it("detects missing room, inactive room, and blocked/zero-unit dates", async () => {
-    mockPrisma.room.findUnique.mockResolvedValueOnce(null);
-    await expect(
-      checkRoomDateAvailability({
-        roomId: "missing",
-        checkInDateStr: "2026-07-05",
-        checkOutDateStr: "2026-07-07",
-      })
-    ).rejects.toMatchObject({ code: "NOT_FOUND", status: 404 });
+  it("validates calendar dates and enumerates stay ranges", () => {
+    expect(isValidIsoDate("2026-02-28")).toBe(true);
+    expect(isValidIsoDate("2026-02-29")).toBe(false); // 2026 is not a leap year
+    expect(isValidIsoDate("2028-02-29")).toBe(true);
+    expect(isValidIsoDate("2026-06-31")).toBe(false);
 
-    mockPrisma.room.findUnique.mockResolvedValueOnce({
-      id: "room-1",
-      name: "Family AC Room",
-      isAvailable: false,
-      maxOccupancy: 4,
-    });
-    const inactiveResult = await checkRoomDateAvailability({
-      roomId: "room-1",
-      checkInDateStr: "2026-07-05",
-      checkOutDateStr: "2026-07-07",
-    });
-    expect(inactiveResult.available).toBe(false);
-
-    mockPrisma.room.findUnique.mockResolvedValueOnce({
-      id: "room-1",
-      name: "Family AC Room",
-      isAvailable: true,
-      maxOccupancy: 4,
-    });
-    mockPrisma.roomAvailability.findMany.mockResolvedValueOnce([
-      { date: new Date("2026-07-05T00:00:00.000Z"), status: "AVAILABLE", unitsAvailable: 2 },
-      { date: new Date("2026-07-06T00:00:00.000Z"), status: "BOOKED", unitsAvailable: 0 },
+    expect(calculateNights("2026-06-11", "2026-06-14")).toBe(3);
+    expect(enumerateDateRange("2026-06-11", "2026-06-14")).toEqual([
+      "2026-06-11",
+      "2026-06-12",
+      "2026-06-13",
     ]);
-    const blockedResult = await checkRoomDateAvailability({
-      roomId: "room-1",
-      checkInDateStr: "2026-07-05",
-      checkOutDateStr: "2026-07-07",
-    });
-    expect(blockedResult.available).toBe(false);
-    expect(blockedResult.blockedDates).toEqual(["2026-07-06"]);
   });
 
-  it("enforces occupancy, duplicate protection, and PENDING status on room enquiry", async () => {
-    mockPrisma.room.findUnique.mockResolvedValueOnce({
-      id: "room-1",
-      isAvailable: true,
+  it("rejects past IST dates, non-positive stays, and stays exceeding 30 nights", () => {
+    expect(() => validateStayDateRange("2026-06-10", "2026-06-12")).toThrowError(
+      /past \(IST\)/i
+    );
+    expect(() => validateStayDateRange("2026-06-11", "2026-06-11")).toThrowError(
+      /after check-in/i
+    );
+    expect(() => validateStayDateRange("2026-06-11", "2026-07-12")).toThrowError(
+      /30 nights/i
+    );
+
+    expect(validateStayDateRange("2026-06-11", "2026-06-13")).toMatchObject({
+      checkIn: "2026-06-11",
+      checkOut: "2026-06-13",
+      nights: 2,
+    });
+
+    expect(() => validateReservationDateIST("2026-06-10")).toThrowError(/past \(IST\)/i);
+    expect(validateReservationDateIST("2026-06-11").dateStr).toBe("2026-06-11");
+  });
+
+  it("computes deterministic dedupe hashes across phone/email/slot formats", () => {
+    const h1 = computeRoomEnquiryDedupeHash({
+      guestPhone: "+91 98765 43210",
+      guestEmail: "Guest@Example.com",
+      roomId: "room_1",
+      checkInIso: "2026-06-12",
+      checkOutIso: "2026-06-14",
+    });
+    const h2 = computeRoomEnquiryDedupeHash({
+      guestPhone: "09876543210",
+      guestEmail: "  guest@example.com ",
+      roomId: "room_1",
+      checkInIso: "2026-06-12",
+      checkOutIso: "2026-06-14",
+    });
+    expect(h1).toBe(h2);
+
+    const t1 = computeTableReservationDedupeHash({
+      guestPhone: "+91 98300-11223",
+      diningAreaId: "area_1",
+      dateIso: "2026-06-12",
+      preferredTimeSlot: "  Dinner   7:30 PM ",
+    });
+    const t2 = computeTableReservationDedupeHash({
+      guestPhone: "9830011223",
+      diningAreaId: "area_1",
+      dateIso: "2026-06-12",
+      preferredTimeSlot: "dinner 7:30 pm",
+    });
+    expect(t1).toBe(t2);
+  });
+});
+
+describe("Room availability & enquiry booking engine", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-11T06:00:00.000Z"));
+    mockRoomFindUnique.mockReset();
+    mockRoomAvailabilityFindMany.mockReset();
+    mockBookingEnquiryFindFirst.mockReset();
+    mockBookingEnquiryCreate.mockReset();
+    mockDiningAreaFindUnique.mockReset();
+    mockTableReservationFindFirst.mockReset();
+    mockTableReservationCreate.mockReset();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("evaluates UNCONFIGURED, AVAILABLE, LIMITED, and UNAVAILABLE room availability ranges", async () => {
+    mockRoomFindUnique.mockResolvedValue({ id: "room_1", totalUnits: null, isActive: true });
+    mockRoomAvailabilityFindMany.mockResolvedValueOnce([]);
+    const unconfigured = await checkRoomAvailabilityRange("room_1", "2026-06-12", "2026-06-14", 1);
+    expect(unconfigured.status).toBe("UNCONFIGURED");
+    expect(unconfigured.minAvailableUnits).toBeNull();
+
+    mockRoomAvailabilityFindMany.mockResolvedValueOnce([
+      {
+        date: new Date("2026-06-12T00:00:00.000Z"),
+        status: "LIMITED",
+        availableUnits: 2,
+        overridePriceInPaise: null,
+        notes: "Weekend rush",
+      },
+      {
+        date: new Date("2026-06-13T00:00:00.000Z"),
+        status: "AVAILABLE",
+        availableUnits: 4,
+        overridePriceInPaise: null,
+        notes: null,
+      },
+    ]);
+    const limited = await checkRoomAvailabilityRange("room_1", "2026-06-12", "2026-06-14", 2);
+    expect(limited.status).toBe("LIMITED");
+    expect(limited.minAvailableUnits).toBe(2);
+
+    mockRoomAvailabilityFindMany.mockResolvedValueOnce([
+      {
+        date: new Date("2026-06-12T00:00:00.000Z"),
+        status: "MAINTENANCE",
+        availableUnits: 0,
+        overridePriceInPaise: null,
+        notes: null,
+      },
+    ]);
+    const unavailable = await checkRoomAvailabilityRange("room_1", "2026-06-12", "2026-06-13", 1);
+    expect(unavailable.status).toBe("UNAVAILABLE");
+    expect(unavailable.unavailableDates).toEqual(["2026-06-12"]);
+  });
+
+  it("creates a PENDING room enquiry with userId: null for R4 null-configured rooms", async () => {
+    mockRoomFindUnique.mockResolvedValue({
+      id: "room_1",
+      isActive: true,
+      totalUnits: null,
+      maxAdults: null,
+      maxChildren: null,
+      maxOccupancy: null,
+      pricePerNightInPaise: null,
+    });
+    mockRoomAvailabilityFindMany.mockResolvedValueOnce([]);
+    mockBookingEnquiryFindFirst.mockResolvedValueOnce(null);
+    mockBookingEnquiryCreate.mockImplementationOnce(async ({ data }) => ({
+      id: "enq_1",
+      ...data,
+    }));
+
+    const result = await createRoomBookingEnquiry(
+      {
+        roomId: "room_1",
+        guestName: "  <b>Aritra</b> Sen ",
+        guestEmail: "ARITRA@EXAMPLE.COM",
+        guestPhone: "+91 98765 43210",
+        checkInDate: "2026-06-15",
+        checkOutDate: "2026-06-17",
+        adultsCount: 2,
+        childrenCount: 1,
+        roomsRequested: 1,
+      },
+      "127.0.0.1"
+    );
+
+    expect(result.availabilityStatus).toBe("UNCONFIGURED");
+    expect(result.enquiry.status).toBe("PENDING");
+    expect(result.enquiry.userId).toBeNull();
+    expect(result.enquiry.estimatedTotalInPaise).toBeNull();
+    expect(result.enquiry.guestName).toBe("Aritra Sen");
+    expect(result.enquiry.enquiryReference).toMatch(/^RLX-RM-\d{8}-[A-F0-9]{6}$/);
+  });
+
+  it("enforces configured room occupancy/units limits, inactive/unavailable rooms, and duplicate prevention", async () => {
+    mockRoomFindUnique.mockResolvedValue({
+      id: "room_2",
+      isActive: false,
+      totalUnits: 3,
+      maxAdults: 2,
+      maxChildren: 2,
       maxOccupancy: 3,
-    });
-    await expect(
-      createRoomBookingEnquiry({
-        roomId: "room-1",
-        guestName: "Arijit Sen",
-        contactNumber: "+91 98765 43210",
-        checkInDate: "2026-07-10",
-        checkOutDate: "2026-07-12",
-        guestsCount: 4,
-      })
-    ).rejects.toMatchObject({ code: "MAX_OCCUPANCY_EXCEEDED", status: 400 });
-
-    // Duplicate enquiry returns 409 with existing reference code
-    mockPrisma.room.findUnique.mockResolvedValueOnce({
-      id: "room-1",
-      isAvailable: true,
-      maxOccupancy: 4,
-    });
-    mockPrisma.roomAvailability.findMany.mockResolvedValueOnce([]);
-    mockPrisma.bookingEnquiry.findFirst.mockResolvedValueOnce({
-      id: "enq-prev",
-      referenceCode: "RLX-RM-20260701-ABCDEF",
-      status: "PENDING",
+      pricePerNightInPaise: 300000,
     });
 
     await expect(
-      createRoomBookingEnquiry({
-        roomId: "room-1",
-        guestName: "Arijit Sen",
-        contactNumber: "9876543210",
-        checkInDate: "2026-07-10",
-        checkOutDate: "2026-07-12",
-        guestsCount: 2,
-      })
-    ).rejects.toMatchObject({ code: "DUPLICATE_ENQUIRY", status: 409 });
+      createRoomBookingEnquiry(
+        {
+          roomId: "room_2",
+          guestName: "Guest",
+          guestPhone: "9876543210",
+          checkInDate: "2026-06-15",
+          checkOutDate: "2026-06-17",
+          adultsCount: 2,
+        },
+        "127.0.0.1"
+      )
+    ).rejects.toMatchObject({ status: 409, code: "ROOM_INACTIVE" });
 
-    // Successful enquiry persists strictly as PENDING
-    mockPrisma.room.findUnique.mockResolvedValueOnce({
-      id: "room-1",
-      isAvailable: true,
-      maxOccupancy: 4,
+    mockRoomFindUnique.mockResolvedValue({
+      id: "room_2",
+      isActive: true,
+      totalUnits: 2,
+      maxAdults: 2,
+      maxChildren: 1,
+      maxOccupancy: 3,
+      pricePerNightInPaise: 300000,
     });
-    mockPrisma.roomAvailability.findMany.mockResolvedValueOnce([]);
-    mockPrisma.bookingEnquiry.findFirst.mockResolvedValueOnce(null);
-    mockPrisma.roomAvailability.findFirst.mockResolvedValueOnce(null);
-    mockPrisma.bookingEnquiry.create.mockImplementationOnce(
-      async ({ data }: { data: Record<string, unknown> }) => ({
-        id: "enq-new",
-        referenceCode: data.referenceCode,
-        status: data.status,
-        checkInDate: data.checkInDate,
-        checkOutDate: data.checkOutDate,
-        guestsCount: data.guestsCount,
-        roomId: data.roomId,
-        createdAt: new Date("2026-07-01T04:30:00.000Z"),
+
+    await expect(
+      createRoomBookingEnquiry(
+        {
+          roomId: "room_2",
+          guestName: "Guest",
+          guestPhone: "9876543210",
+          checkInDate: "2026-06-15",
+          checkOutDate: "2026-06-17",
+          adultsCount: 4,
+          roomsRequested: 1,
+        },
+        "127.0.0.1"
+      )
+    ).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" });
+
+    // Duplicate check triggers 409 DUPLICATE_ENQUIRY when PENDING/CONTACTED exists
+    mockRoomAvailabilityFindMany.mockResolvedValueOnce([]);
+    mockBookingEnquiryFindFirst.mockResolvedValueOnce({
+      id: "existing_1",
+      enquiryReference: "RLX-RM-20260611-AABBCC",
+    });
+
+    await expect(
+      createRoomBookingEnquiry(
+        {
+          roomId: "room_2",
+          guestName: "Guest",
+          guestPhone: "9876543210",
+          checkInDate: "2026-06-15",
+          checkOutDate: "2026-06-17",
+          adultsCount: 2,
+          roomsRequested: 1,
+        },
+        "127.0.0.1"
+      )
+    ).rejects.toMatchObject({ status: 409, code: "DUPLICATE_ENQUIRY" });
+
+    expect(mockBookingEnquiryFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          status: { in: ["PENDING", "CONTACTED"] },
+        }),
       })
     );
+  });
+});
 
-    const created = await createRoomBookingEnquiry({
-      roomId: "room-1",
-      guestName: "<script>Arijit</script> Sen",
-      contactNumber: "+91 98765-43210",
-      checkInDate: "2026-07-10",
-      checkOutDate: "2026-07-12",
-      guestsCount: 2,
-    });
-    expect(created.status).toBe("PENDING");
-    expect(created.checkInDate).toBe("2026-07-10");
-    expect(created.checkOutDate).toBe("2026-07-12");
-    expect(created.referenceCode).toMatch(/^RLX-RM-20260701-/);
+describe("Table reservation booking engine", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-11T06:00:00.000Z"));
+    mockDiningAreaFindUnique.mockReset();
+    mockTableReservationFindFirst.mockReset();
+    mockTableReservationCreate.mockReset();
   });
 
-  it("validates table reservation dates, dining area status, duplicates, and PENDING state", async () => {
-    await expect(
-      createTableReservationEnquiry({
-        guestName: "Riya Das",
-        contactNumber: "9876543210",
-        preferredDate: "2026-06-30",
-        preferredTime: "20:00",
-        guestsCount: 4,
-      })
-    ).rejects.toMatchObject({ code: "INVALID_DATE", status: 400 });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-    mockPrisma.diningArea.findUnique.mockResolvedValueOnce({ id: "area-1", isActive: false });
-    await expect(
-      createTableReservationEnquiry({
-        diningAreaId: "area-1",
-        guestName: "Riya Das",
-        contactNumber: "9876543210",
-        preferredDate: "2026-07-02",
-        preferredTime: "20:00",
-        guestsCount: 4,
-      })
-    ).rejects.toMatchObject({ code: "DINING_AREA_INACTIVE", status: 409 });
+  it("rejects non-reservable or inactive dining areas and enforces party bounds", async () => {
+    mockDiningAreaFindUnique.mockResolvedValueOnce({
+      id: "bar_1",
+      name: "Bar & Social Space",
+      isActive: true,
+      isReservable: false,
+      minPartySize: null,
+      maxPartySize: null,
+      capacity: null,
+    });
 
-    mockPrisma.diningArea.findUnique.mockResolvedValueOnce({ id: "area-1", isActive: true });
-    mockPrisma.tableReservationEnquiry.findFirst.mockResolvedValueOnce(null);
-    mockPrisma.tableReservationEnquiry.create.mockImplementationOnce(
-      async ({ data }: { data: Record<string, unknown> }) => ({
-        id: "res-1",
-        referenceCode: data.referenceCode,
-        status: data.status,
-        diningAreaId: data.diningAreaId,
-        preferredDate: data.preferredDate,
-        preferredTime: data.preferredTime,
-        guestsCount: data.guestsCount,
-        createdAt: new Date("2026-07-01T04:30:00.000Z"),
-      })
+    await expect(
+      createTableReservationEnquiry(
+        {
+          diningAreaId: "bar_1",
+          guestName: "Rohan Das",
+          guestPhone: "9876543210",
+          reservationDate: "2026-06-15",
+          preferredTimeSlot: "8:00 PM",
+          partySize: 4,
+        },
+        "127.0.0.1"
+      )
+    ).rejects.toMatchObject({ status: 409, code: "DINING_AREA_NOT_RESERVABLE" });
+
+    mockDiningAreaFindUnique.mockResolvedValueOnce({
+      id: "cottage_1",
+      name: "Cottage Dining",
+      isActive: true,
+      isReservable: true,
+      minPartySize: 2,
+      maxPartySize: 8,
+      capacity: 10,
+    });
+
+    await expect(
+      createTableReservationEnquiry(
+        {
+          diningAreaId: "cottage_1",
+          guestName: "Rohan Das",
+          guestPhone: "9876543210",
+          reservationDate: "2026-06-15",
+          preferredTimeSlot: "8:00 PM",
+          partySize: 10,
+        },
+        "127.0.0.1"
+      )
+    ).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" });
+  });
+
+  it("creates PENDING table reservation with userId: null and prevents active duplicates", async () => {
+    mockDiningAreaFindUnique.mockResolvedValue({
+      id: "ac_1",
+      name: "AC Dining 1",
+      isActive: true,
+      isReservable: true,
+      minPartySize: null,
+      maxPartySize: null,
+      capacity: null,
+    });
+    mockTableReservationFindFirst.mockResolvedValueOnce(null);
+    mockTableReservationCreate.mockImplementationOnce(async ({ data }) => ({
+      id: "tb_1",
+      ...data,
+    }));
+
+    const created = await createTableReservationEnquiry(
+      {
+        diningAreaId: "ac_1",
+        guestName: "Rohan Das",
+        guestPhone: "+91 98765 43210",
+        reservationDate: "2026-06-15",
+        preferredTimeSlot: "Dinner 8:00 PM",
+        partySize: 4,
+      },
+      "127.0.0.1"
     );
 
-    const created = await createTableReservationEnquiry({
-      diningAreaId: "area-1",
-      guestName: "Riya Das",
-      contactNumber: "9876543210",
-      preferredDate: "2026-07-02",
-      preferredTime: "20:00",
-      guestsCount: 4,
-    });
     expect(created.status).toBe("PENDING");
-    expect(created.preferredDate).toBe("2026-07-02");
-    expect(created.referenceCode).toMatch(/^RLX-TB-20260701-/);
+    expect(created.userId).toBeNull();
+    expect(created.enquiryReference).toMatch(/^RLX-TB-\d{8}-[A-F0-9]{6}$/);
+
+    mockTableReservationFindFirst.mockResolvedValueOnce({
+      id: "tb_1",
+      enquiryReference: created.enquiryReference,
+    });
+
+    await expect(
+      createTableReservationEnquiry(
+        {
+          diningAreaId: "ac_1",
+          guestName: "Rohan Das",
+          guestPhone: "09876543210",
+          reservationDate: "2026-06-15",
+          preferredTimeSlot: "dinner 8:00 pm",
+          partySize: 4,
+        },
+        "127.0.0.1"
+      )
+    ).rejects.toMatchObject({ status: 409, code: "DUPLICATE_ENQUIRY" });
   });
 });

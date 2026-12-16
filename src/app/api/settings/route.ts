@@ -1,280 +1,397 @@
-import { Prisma } from "@prisma/client";
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { getOptionalAdminSession, requireAdminSession } from "@/lib/auth";
+import type { Prisma, SettingCategory } from "@prisma/client";
+import { NextRequest } from "next/server";
+import { AppError, handleRouteError, ok } from "@/lib/api-response";
+import { getOptionalRequestAdmin, requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/db";
-import { resolveImageSlots } from "@/lib/image-slots";
-import { STAFF_EDITABLE_SETTING_KEYS, settingsPatchSchema } from "@/lib/validators";
+import {
+  IMAGE_SLOT_LIST,
+  resolveSlotMedia,
+  type SlotMediaOverride,
+} from "@/lib/image-slots";
+import {
+  isAdminOnlySettingKey,
+  isAllowedWebsiteSettingKey,
+  optionalBooleanQuerySchema,
+  parseWebsiteSettingValue,
+  patchSettingsPayloadSchema,
+  type WebsiteSettingKey,
+} from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
-const STAFF_KEY_SET = new Set<string>(STAFF_EDITABLE_SETTING_KEYS);
-
-function toPrismaJsonValue(value: unknown): Prisma.InputJsonValue | typeof Prisma.JsonNull {
-  if (value === null) {
-    return Prisma.JsonNull;
+const SETTING_METADATA: Record<
+  WebsiteSettingKey,
+  {
+    category: SettingCategory;
+    isPublic: boolean;
+    adminOnly: boolean;
+    description: string;
   }
-  return value as Prisma.InputJsonValue;
+> = {
+  hero_content: {
+    category: "HERO",
+    isPublic: true,
+    adminOnly: false,
+    description: "Homepage hero headline, subheadline, and primary call-to-action labels.",
+  },
+  homepage_sections: {
+    category: "HOMEPAGE",
+    isPublic: true,
+    adminOnly: false,
+    description: "Editorial headings and visibility controls for homepage sections.",
+  },
+  bar_social_config: {
+    category: "BAR_SOCIAL",
+    isPublic: true,
+    adminOnly: false,
+    description: "CMS copy for the Bar & Social Space section.",
+  },
+  image_slots: {
+    category: "IMAGE_SLOTS",
+    isPublic: true,
+    adminOnly: false,
+    description: "Centralized CMS image slot overrides for placeholders and uploaded photography.",
+  },
+  seo_global: {
+    category: "SEO",
+    isPublic: true,
+    adminOnly: true,
+    description: "Global SEO defaults (Admin-only editable).",
+  },
+  ordering_config: {
+    category: "ORDERING",
+    isPublic: false,
+    adminOnly: true,
+    description: "Future online ordering and payment hooks (Admin-only).",
+  },
+  operational_flags: {
+    category: "OPERATIONS",
+    isPublic: false,
+    adminOnly: true,
+    description: "Operational enquiry workflow guardrails (Admin-only).",
+  },
+};
+
+async function buildSettingsResponse(isAuthenticated: boolean) {
+  const [businessInfoRaw, socialLinks, settingsRows] = await Promise.all([
+    prisma.businessInformation.findUnique({
+      where: { singletonKey: "default" },
+    }),
+    prisma.socialLink.findMany({
+      where: isAuthenticated ? undefined : { isActive: true },
+      orderBy: [{ displayOrder: "asc" }, { label: "asc" }],
+    }),
+    prisma.websiteSettings.findMany({
+      where: isAuthenticated ? undefined : { isPublic: true },
+      orderBy: { key: "asc" },
+    }),
+  ]);
+
+  const businessInfo = businessInfoRaw
+    ? isAuthenticated
+      ? businessInfoRaw
+      : {
+          id: businessInfoRaw.id,
+          businessName: businessInfoRaw.businessName,
+          tagline: businessInfoRaw.tagline,
+          shortIntro: businessInfoRaw.shortIntro,
+          aboutStory: businessInfoRaw.aboutStory,
+          addressLine: businessInfoRaw.addressLine,
+          locality: businessInfoRaw.locality,
+          district: businessInfoRaw.district,
+          state: businessInfoRaw.state,
+          country: businessInfoRaw.country,
+          postalCode: businessInfoRaw.postalCode,
+          primaryPhone: businessInfoRaw.primaryPhone,
+          secondaryPhone: businessInfoRaw.secondaryPhone,
+          whatsappNumber: businessInfoRaw.whatsappNumber,
+          publicEmail: businessInfoRaw.publicEmail,
+          googleMapsUrl: businessInfoRaw.googleMapsUrl,
+          googleMapsEmbedUrl: businessInfoRaw.googleMapsEmbedUrl,
+          latitude: businessInfoRaw.latitude,
+          longitude: businessInfoRaw.longitude,
+          openingHours: businessInfoRaw.openingHours,
+          barSocialSummary: businessInfoRaw.barSocialSummary,
+          barSocialDisclaimer: businessInfoRaw.barSocialDisclaimer,
+          checkInTime: businessInfoRaw.checkInTime,
+          checkOutTime: businessInfoRaw.checkOutTime,
+          updatedAt: businessInfoRaw.updatedAt,
+        }
+    : null;
+
+  const websiteSettings = settingsRows.map((row) =>
+    isAuthenticated
+      ? row
+      : {
+          id: row.id,
+          key: row.key,
+          value: row.value,
+          category: row.category,
+          description: row.description,
+          isPublic: row.isPublic,
+          updatedAt: row.updatedAt,
+        }
+  );
+
+  const settingsByKey = Object.fromEntries(
+    settingsRows.map((row) => [row.key, row.value])
+  );
+
+  const imageSlotOverrides =
+    (settingsByKey.image_slots as Record<string, SlotMediaOverride | undefined> | undefined) ??
+    null;
+
+  const imageSlots = IMAGE_SLOT_LIST.map((slot) => {
+    const resolved = resolveSlotMedia(slot.key, imageSlotOverrides);
+    return {
+      key: slot.key,
+      label: slot.label,
+      section: slot.section,
+      aspectRatio: slot.aspectRatio,
+      defaultUrl: slot.defaultUrl,
+      defaultAlt: slot.defaultAlt,
+      url: resolved.url,
+      alt: resolved.alt,
+    };
+  });
+
+  return {
+    businessInfo,
+    socialLinks,
+    websiteSettings,
+    settingsByKey,
+    imageSlots,
+  };
 }
 
-function toNullablePrismaJsonValue(
-  value: unknown
-): Prisma.InputJsonValue | typeof Prisma.DbNull {
-  if (value === null) {
-    return Prisma.DbNull;
-  }
-  return value as Prisma.InputJsonValue;
-}
-
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const wantsInactive = searchParams.get("includeInactive") === "true";
+    const rawIncludePrivate =
+      req.nextUrl.searchParams.get("includePrivate") ?? undefined;
+    const includePrivate = optionalBooleanQuerySchema.parse(rawIncludePrivate);
 
-    let includeInactive = false;
-    if (wantsInactive) {
-      const session = await getOptionalAdminSession(req);
-      includeInactive = Boolean(session);
+    const admin = await getOptionalRequestAdmin(req);
+    if (includePrivate && !admin) {
+      throw new AppError(
+        401,
+        "UNAUTHORIZED",
+        "Authentication required to access private website settings"
+      );
     }
 
-    const [businessInfo, socialLinks, websiteSettings] = await Promise.all([
-      prisma.businessInformation.findUnique({
-        where: { id: "primary" },
-      }),
-      prisma.socialLink.findMany({
-        where: includeInactive ? {} : { isActive: true },
-        orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
-      }),
-      prisma.websiteSetting.findMany({
-        where: includeInactive ? {} : { isPublic: true },
-        orderBy: { key: "asc" },
-        select: {
-          id: true,
-          key: true,
-          category: true,
-          valueJson: true,
-          description: true,
-          isPublic: true,
-          createdAt: true,
-          updatedAt: true,
-          ...(includeInactive ? { updatedByAdminId: true } : {}),
-        },
-      }),
-    ]);
-
-    const slotsSetting = websiteSettings.find((s) => s.key === "images.slots");
-    const imageSlots = resolveImageSlots(slotsSetting?.valueJson);
-
-    return apiOk({
-      businessInfo,
-      socialLinks,
-      websiteSettings,
-      imageSlots,
-    });
-  } catch (err) {
-    return handleApiError(err);
+    const payload = await buildSettingsResponse(Boolean(admin));
+    return ok(payload);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/settings");
   }
 }
 
 export async function PATCH(req: Request) {
   try {
-    const session = await requireAdminSession(req, ["ADMIN", "STAFF"]);
+    const admin = await requireAuth(req);
+    const rawBody: unknown = await req.json();
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
-
-    const parsed = settingsPatchSchema.parse(rawBody);
-
-    if (session.role !== "ADMIN") {
-      if (parsed.businessInfo !== undefined) {
-        throw new AppError(
-          "FORBIDDEN",
-          "Only administrators can update business information",
-          403
-        );
-      }
-
-      if (parsed.socialLinks !== undefined) {
-        throw new AppError(
-          "FORBIDDEN",
-          "Only administrators can update social links",
-          403
-        );
-      }
-
-      if (parsed.websiteSettings) {
-        for (const item of parsed.websiteSettings) {
-          if (!STAFF_KEY_SET.has(item.key)) {
+    if (
+      rawBody &&
+      typeof rawBody === "object" &&
+      !Array.isArray(rawBody) &&
+      Array.isArray((rawBody as Record<string, unknown>).websiteSettings)
+    ) {
+      const entries = (rawBody as { websiteSettings: unknown[] }).websiteSettings;
+      for (const entry of entries) {
+        if (entry && typeof entry === "object" && !Array.isArray(entry)) {
+          if (
+            Object.prototype.hasOwnProperty.call(entry, "adminOnly") ||
+            Object.prototype.hasOwnProperty.call(entry, "isPublic")
+          ) {
             throw new AppError(
+              403,
               "FORBIDDEN",
-              `Staff members are not permitted to modify setting "${item.key}"`,
-              403
+              "Setting or mutating adminOnly or isPublic flags is not permitted."
             );
           }
         }
       }
     }
 
+    const parsed = patchSettingsPayloadSchema.parse(rawBody);
+
+    const validatedSettings: Array<{
+      key: WebsiteSettingKey;
+      value: Prisma.InputJsonValue;
+      meta: (typeof SETTING_METADATA)[WebsiteSettingKey];
+    }> = [];
+
     if (parsed.websiteSettings) {
-      for (const item of parsed.websiteSettings) {
-        if (item.valueJson === undefined) {
+      for (const entry of parsed.websiteSettings) {
+        if (!isAllowedWebsiteSettingKey(entry.key)) {
           throw new AppError(
+            400,
             "VALIDATION_ERROR",
-            `valueJson is required for setting "${item.key}"`,
-            400
+            `Unknown website setting key: ${entry.key}`
           );
         }
+
+        const existingSetting = await prisma.websiteSettings.findUnique({
+          where: { key: entry.key },
+          select: { adminOnly: true },
+        });
+
+        const requiresAdmin =
+          isAdminOnlySettingKey(entry.key) || Boolean(existingSetting?.adminOnly);
+
+        if (requiresAdmin && admin.role !== "ADMIN") {
+          throw new AppError(
+            403,
+            "FORBIDDEN",
+            `Only administrators may modify setting '${entry.key}'.`
+          );
+        }
+
+        const validatedValue = parseWebsiteSettingValue(entry.key, entry.value);
+        validatedSettings.push({
+          key: entry.key,
+          value: validatedValue as Prisma.InputJsonValue,
+          meta: SETTING_METADATA[entry.key],
+        });
       }
     }
 
     await prisma.$transaction(async (tx) => {
       if (parsed.businessInfo) {
-        const bi = parsed.businessInfo;
-        const updateData: Prisma.BusinessInformationUpdateInput = {
-          ...(bi.name !== undefined ? { name: bi.name } : {}),
-          ...(bi.tagline !== undefined ? { tagline: bi.tagline } : {}),
-          ...(bi.storySummary !== undefined ? { storySummary: bi.storySummary } : {}),
-          ...(bi.addressLine !== undefined ? { addressLine: bi.addressLine } : {}),
-          ...(bi.locality !== undefined ? { locality: bi.locality } : {}),
-          ...(bi.district !== undefined ? { district: bi.district } : {}),
-          ...(bi.state !== undefined ? { state: bi.state } : {}),
-          ...(bi.country !== undefined ? { country: bi.country } : {}),
-          ...(bi.postalCode !== undefined ? { postalCode: bi.postalCode } : {}),
-          ...(bi.phonePrimary !== undefined ? { phonePrimary: bi.phonePrimary } : {}),
-          ...(bi.phoneSecondary !== undefined ? { phoneSecondary: bi.phoneSecondary } : {}),
-          ...(bi.whatsappNumber !== undefined ? { whatsappNumber: bi.whatsappNumber } : {}),
-          ...(bi.emailPublic !== undefined ? { emailPublic: bi.emailPublic } : {}),
-          ...(bi.openingHoursSummary !== undefined
-            ? { openingHoursSummary: bi.openingHoursSummary }
-            : {}),
-          ...(bi.openingHoursJson !== undefined
-            ? { openingHoursJson: toNullablePrismaJsonValue(bi.openingHoursJson) }
-            : {}),
-          ...(bi.googleMapsUrl !== undefined ? { googleMapsUrl: bi.googleMapsUrl } : {}),
-          ...(bi.googleMapsEmbedUrl !== undefined
-            ? { googleMapsEmbedUrl: bi.googleMapsEmbedUrl }
-            : {}),
-          ...(bi.latitude !== undefined ? { latitude: bi.latitude } : {}),
-          ...(bi.longitude !== undefined ? { longitude: bi.longitude } : {}),
-          ...(bi.hasBarSpace !== undefined ? { hasBarSpace: bi.hasBarSpace } : {}),
-          ...(bi.barNote !== undefined ? { barNote: bi.barNote } : {}),
+        const info = parsed.businessInfo;
+        const updateData: Prisma.BusinessInformationUncheckedUpdateInput = {
+          updatedById: admin.id,
         };
+        if (info.businessName !== undefined) updateData.businessName = info.businessName;
+        if (info.tagline !== undefined) updateData.tagline = info.tagline;
+        if (info.shortIntro !== undefined) updateData.shortIntro = info.shortIntro;
+        if (info.aboutStory !== undefined) updateData.aboutStory = info.aboutStory;
+        if (info.addressLine !== undefined) updateData.addressLine = info.addressLine;
+        if (info.locality !== undefined) updateData.locality = info.locality;
+        if (info.district !== undefined) updateData.district = info.district;
+        if (info.state !== undefined) updateData.state = info.state;
+        if (info.country !== undefined) updateData.country = info.country;
+        if (info.postalCode !== undefined) updateData.postalCode = info.postalCode;
+        if (info.primaryPhone !== undefined) updateData.primaryPhone = info.primaryPhone;
+        if (info.secondaryPhone !== undefined) updateData.secondaryPhone = info.secondaryPhone;
+        if (info.whatsappNumber !== undefined) updateData.whatsappNumber = info.whatsappNumber;
+        if (info.publicEmail !== undefined) updateData.publicEmail = info.publicEmail;
+        if (info.googleMapsUrl !== undefined) updateData.googleMapsUrl = info.googleMapsUrl;
+        if (info.googleMapsEmbedUrl !== undefined) {
+          updateData.googleMapsEmbedUrl = info.googleMapsEmbedUrl;
+        }
+        if (info.latitude !== undefined) updateData.latitude = info.latitude;
+        if (info.longitude !== undefined) updateData.longitude = info.longitude;
+        if (info.openingHours !== undefined) {
+          updateData.openingHours = info.openingHours as Prisma.InputJsonValue;
+        }
+        if (info.barSocialSummary !== undefined) {
+          updateData.barSocialSummary = info.barSocialSummary;
+        }
+        if (info.barSocialDisclaimer !== undefined) {
+          updateData.barSocialDisclaimer = info.barSocialDisclaimer;
+        }
+        if (info.checkInTime !== undefined) updateData.checkInTime = info.checkInTime;
+        if (info.checkOutTime !== undefined) updateData.checkOutTime = info.checkOutTime;
 
         await tx.businessInformation.upsert({
-          where: { id: "primary" },
+          where: { singletonKey: "default" },
           update: updateData,
           create: {
-            id: "primary",
-            name: bi.name ?? "Relax",
-            tagline: bi.tagline ?? "Dining, Cottages, Garden & Family Stays in Tehatta",
-            storySummary:
-              bi.storySummary ??
-              "Hospitality, dining spaces, and family AC stays in Tehatta, Nadia, West Bengal.",
-            addressLine: bi.addressLine ?? "Tehatta, Nadia, West Bengal",
-            locality: bi.locality ?? "Tehatta",
-            district: bi.district ?? "Nadia",
-            state: bi.state ?? "West Bengal",
-            country: bi.country ?? "India",
-            postalCode: bi.postalCode ?? null,
-            phonePrimary: bi.phonePrimary ?? null,
-            phoneSecondary: bi.phoneSecondary ?? null,
-            whatsappNumber: bi.whatsappNumber ?? null,
-            emailPublic: bi.emailPublic ?? null,
-            openingHoursSummary: bi.openingHoursSummary ?? null,
-            openingHoursJson:
-              bi.openingHoursJson !== undefined
-                ? toNullablePrismaJsonValue(bi.openingHoursJson)
-                : Prisma.DbNull,
-            googleMapsUrl: bi.googleMapsUrl ?? null,
-            googleMapsEmbedUrl: bi.googleMapsEmbedUrl ?? null,
-            latitude: bi.latitude ?? null,
-            longitude: bi.longitude ?? null,
-            hasBarSpace: bi.hasBarSpace ?? true,
-            barNote: bi.barNote ?? null,
+            singletonKey: "default",
+            businessName: info.businessName ?? "Relax",
+            tagline: info.tagline ?? null,
+            shortIntro: info.shortIntro ?? null,
+            aboutStory: info.aboutStory ?? null,
+            addressLine: info.addressLine ?? null,
+            locality: info.locality ?? "Tehatta",
+            district: info.district ?? "Nadia",
+            state: info.state ?? "West Bengal",
+            country: info.country ?? "India",
+            postalCode: info.postalCode ?? null,
+            primaryPhone: info.primaryPhone ?? null,
+            secondaryPhone: info.secondaryPhone ?? null,
+            whatsappNumber: info.whatsappNumber ?? null,
+            publicEmail: info.publicEmail ?? null,
+            googleMapsUrl: info.googleMapsUrl ?? null,
+            googleMapsEmbedUrl: info.googleMapsEmbedUrl ?? null,
+            latitude: info.latitude ?? null,
+            longitude: info.longitude ?? null,
+            openingHours: (info.openingHours ?? []) as Prisma.InputJsonValue,
+            barSocialSummary: info.barSocialSummary ?? null,
+            barSocialDisclaimer: info.barSocialDisclaimer ?? null,
+            checkInTime: info.checkInTime ?? null,
+            checkOutTime: info.checkOutTime ?? null,
+            updatedById: admin.id,
           },
         });
       }
 
-      if (parsed.socialLinks && parsed.socialLinks.length > 0) {
-        for (const link of parsed.socialLinks) {
-          if (link._delete && link.id) {
-            await tx.socialLink.deleteMany({
-              where: { id: link.id },
-            });
-          } else if (link.id) {
-            await tx.socialLink.update({
-              where: { id: link.id },
-              data: {
-                platform: link.platform,
-                label: link.label,
-                url: link.url,
-                isActive: link.isActive,
-                displayOrder: link.displayOrder,
+      if (parsed.socialLinks) {
+        for (const item of parsed.socialLinks) {
+          if (item.id) {
+            await tx.socialLink.upsert({
+              where: { id: item.id },
+              update: {
+                platform: item.platform,
+                label: item.label,
+                url: item.url ?? null,
+                handle: item.handle ?? null,
+                isActive: item.isActive,
+                displayOrder: item.displayOrder,
+              },
+              create: {
+                id: item.id,
+                platform: item.platform,
+                label: item.label,
+                url: item.url ?? null,
+                handle: item.handle ?? null,
+                isActive: item.isActive,
+                displayOrder: item.displayOrder,
               },
             });
-          } else if (!link._delete) {
+          } else {
             await tx.socialLink.create({
               data: {
-                platform: link.platform,
-                label: link.label,
-                url: link.url,
-                isActive: link.isActive,
-                displayOrder: link.displayOrder,
+                platform: item.platform,
+                label: item.label,
+                url: item.url ?? null,
+                handle: item.handle ?? null,
+                isActive: item.isActive,
+                displayOrder: item.displayOrder,
               },
             });
           }
         }
       }
 
-      if (parsed.websiteSettings && parsed.websiteSettings.length > 0) {
-        for (const setting of parsed.websiteSettings) {
-          await tx.websiteSetting.upsert({
-            where: { key: setting.key },
-            update: {
-              category: setting.category,
-              valueJson: toPrismaJsonValue(setting.valueJson),
-              ...(setting.description !== undefined
-                ? { description: setting.description }
-                : {}),
-              isPublic: setting.isPublic,
-              updatedByAdminId: session.id,
-            },
-            create: {
-              key: setting.key,
-              category: setting.category,
-              valueJson: toPrismaJsonValue(setting.valueJson),
-              description: setting.description ?? null,
-              isPublic: setting.isPublic,
-              updatedByAdminId: session.id,
-            },
-          });
-        }
+      for (const setting of validatedSettings) {
+        await tx.websiteSettings.upsert({
+          where: { key: setting.key },
+          update: {
+            value: setting.value,
+            category: setting.meta.category,
+            isPublic: setting.meta.isPublic,
+            adminOnly: setting.meta.adminOnly,
+            updatedById: admin.id,
+          },
+          create: {
+            key: setting.key,
+            value: setting.value,
+            category: setting.meta.category,
+            description: setting.meta.description,
+            isPublic: setting.meta.isPublic,
+            adminOnly: setting.meta.adminOnly,
+            updatedById: admin.id,
+          },
+        });
       }
     });
 
-    const [businessInfo, socialLinks, websiteSettings] = await Promise.all([
-      prisma.businessInformation.findUnique({ where: { id: "primary" } }),
-      prisma.socialLink.findMany({
-        orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
-      }),
-      prisma.websiteSetting.findMany({
-        orderBy: { key: "asc" },
-      }),
-    ]);
-
-    const slotsSetting = websiteSettings.find((s) => s.key === "images.slots");
-    const imageSlots = resolveImageSlots(slotsSetting?.valueJson);
-
-    return apiOk({
-      businessInfo,
-      socialLinks,
-      websiteSettings,
-      imageSlots,
-    });
-  } catch (err) {
-    return handleApiError(err);
+    const updatedPayload = await buildSettingsResponse(true);
+    return ok(updatedPayload);
+  } catch (error) {
+    return handleRouteError(error, "PATCH /api/settings");
   }
 }

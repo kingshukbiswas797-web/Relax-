@@ -1,271 +1,216 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import {
-  BedDouble,
-  Clock,
-  MapPin,
-  Trees,
-  UtensilsCrossed,
-  Wine,
-} from "lucide-react";
+import { ArrowRight, Compass, HeartHandshake, Sparkles } from "lucide-react";
 import { PageHeader } from "@/components/layout";
-import { loadAboutPageData } from "@/components/sections";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  SlotImage,
-  buttonVariants,
-} from "@/components/ui";
+import { getAboutPageData } from "@/components/sections/public-data";
+import { Badge, Card, CardContent, ErrorState, SlotImage } from "@/components/ui";
 
 export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "About Relax",
   description:
-    "Learn about Relax in Tehatta, Nadia, West Bengal — our hospitality ethos, multi-setting dining, evening social lounge, and family AC accommodation.",
+    "Learn the story and boutique hospitality philosophy behind Relax in Tehatta, Nadia, West Bengal—multi-cuisine dining, distinct indoor and garden spaces, and family AC accommodation.",
+  alternates: {
+    canonical: "/about",
+  },
 };
 
 export default async function AboutPage() {
-  const {
-    businessInfo,
-    imageSlots,
-    homepageSections,
-    diningAreaCount,
-    diningAreaNames,
-    hasRooms,
-  } = await loadAboutPageData();
+  const result = await getAboutPageData();
+  const { businessInfo, imageSlotOverrides, diningAreasCount, categoriesCount } =
+    result.data;
+
+  const storyCopy =
+    businessInfo.aboutStory?.trim() ||
+    businessInfo.shortIntro?.trim() ||
+    "";
 
   return (
-    <>
+    <div className="bg-[#F5EFE6]">
       <PageHeader
-        title={`About ${businessInfo.name}`}
-        description={businessInfo.tagline}
+        eyebrow={`${businessInfo.locality}, ${businessInfo.district} • ${businessInfo.state}`}
+        title={`About ${businessInfo.businessName}`}
+        description={
+          businessInfo.tagline ||
+          "A grounded hospitality sanctuary in Tehatta bringing together multi-cuisine dining, quiet cottages, open lawns, and family AC stays."
+        }
         action={
           <Link
-            href="/dining#reserve-table"
-            className={buttonVariants({ variant: "primary", size: "md" })}
+            href="/dining#reserve"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#A44A3F] px-5 py-2.5 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#8E3E34]"
           >
-            Reserve a Table
+            <span>Plan a Visit</span>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         }
       />
 
-      {/* Property Story & Exterior */}
-      <section
-        aria-labelledby="about-story-heading"
-        className="border-b border-[#E6DDD0] bg-[#F5EFE6] py-12 sm:py-16 lg:py-20"
-      >
-        <div className="mx-auto grid max-w-7xl items-center gap-10 px-4 sm:px-6 lg:grid-cols-12 lg:gap-12 lg:px-8">
+      <div className="mx-auto max-w-7xl space-y-14 px-4 py-12 sm:px-6 sm:py-16 lg:px-8">
+        {!result.ok ? (
+          <ErrorState
+            title="Live CMS notice"
+            description={
+              result.error ||
+              "Some hospitality settings could not be loaded right now."
+            }
+          />
+        ) : null}
+
+        {/* Story & Exterior Visual */}
+        <section className="grid items-center gap-10 lg:grid-cols-12">
           <div className="space-y-5 lg:col-span-6">
-            <div className="inline-flex items-center gap-2 text-sm font-medium text-[#4B5941]">
-              <MapPin className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>
-                {businessInfo.locality}, {businessInfo.district},{" "}
-                {businessInfo.state}
-              </span>
-            </div>
-
-            <h2
-              id="about-story-heading"
-              className="font-serif text-3xl font-semibold tracking-tight text-[#4A3728] sm:text-4xl"
-            >
-              Warm Hospitality Rooted in Tehatta
+            <Badge variant="oat">Our Story</Badge>
+            <h2 className="font-serif text-3xl font-semibold text-[#4A3728] sm:text-4xl">
+              Thoughtful Hospitality Rooted in Tehatta
             </h2>
+            {storyCopy ? (
+              <p className="whitespace-pre-line text-base leading-relaxed text-[#2A2A2A]/85">
+                {storyCopy}
+              </p>
+            ) : (
+              <div className="rounded-xl border border-dashed border-[#4A3728]/25 bg-[#FAF6F0] p-5 text-sm leading-relaxed text-[#2A2A2A]/75">
+                Detailed story copy can be updated directly by the Relax team
+                in the CMS. Our property in Tehatta, Nadia welcomes guests for
+                family dining, social evenings, and AC room stays.
+              </div>
+            )}
 
-            <p className="text-base leading-relaxed text-[#2A2A2A]">
-              {businessInfo.storySummary}
-            </p>
-
-            <p className="text-sm leading-relaxed text-[#5C534B]">
-              {homepageSections.heroSubtitle}
-            </p>
-
-            <div className="flex flex-wrap gap-3 pt-2">
-              <Link
-                href="/menu"
-                className={buttonVariants({ variant: "primary", size: "md" })}
-              >
-                Explore the Menu
-              </Link>
-              <Link
-                href="/contact"
-                className={buttonVariants({ variant: "outline", size: "md" })}
-              >
-                Visit &amp; Contact
-              </Link>
+            <div className="grid grid-cols-2 gap-4 pt-2">
+              <div className="rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4">
+                <p className="font-serif text-3xl font-semibold text-[#4A3728]">
+                  {categoriesCount > 0 ? categoriesCount : "Multi"}
+                </p>
+                <p className="mt-1 text-xs text-[#2A2A2A]/75">
+                  Active kitchen menu chapters
+                </p>
+              </div>
+              <div className="rounded-xl border border-[#4A3728]/15 bg-[#FAF6F0] p-4">
+                <p className="font-serif text-3xl font-semibold text-[#4A3728]">
+                  {diningAreasCount > 0 ? diningAreasCount : "5+"}
+                </p>
+                <p className="mt-1 text-xs text-[#2A2A2A]/75">
+                  Distinct dining &amp; lounge spaces
+                </p>
+              </div>
             </div>
           </div>
 
           <div className="lg:col-span-6">
-            <div className="rounded-xl border border-[#D5C8B6] bg-[#FAF6F0] p-2.5 shadow-[0_10px_30px_rgba(74,55,40,0.06)]">
+            <div className="overflow-hidden rounded-2xl border border-[#4A3728]/20 bg-[#FAF6F0] p-2.5">
               <SlotImage
                 slotKey="exterior"
-                src={imageSlots.exterior.imageUrl}
-                alt={imageSlots.exterior.altText}
+                overrides={imageSlotOverrides}
                 aspectRatio="4:3"
-                priority
-                className="rounded-lg"
+                roundedClassName="rounded-xl"
               />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Multi-Purpose Hospitality Pillars & Interiors */}
-      <section
-        aria-labelledby="about-ethos-heading"
-        className="border-b border-[#E6DDD0] bg-[#FAF6F0]/60 py-12 sm:py-16 lg:py-20"
-      >
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-          <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
-            <div className="order-2 lg:order-1 lg:col-span-6">
-              <div className="rounded-xl border border-[#D5C8B6] bg-[#FAF6F0] p-2.5 shadow-[0_10px_30px_rgba(74,55,40,0.06)]">
-                <SlotImage
-                  slotKey="interiors"
-                  src={imageSlots.interiors.imageUrl}
-                  alt={imageSlots.interiors.altText}
-                  aspectRatio="4:3"
-                  className="rounded-lg"
-                />
-              </div>
-            </div>
-
-            <div className="order-1 space-y-5 lg:order-2 lg:col-span-6">
-              <h2
-                id="about-ethos-heading"
-                className="font-serif text-3xl font-semibold tracking-tight text-[#4A3728] sm:text-4xl"
-              >
-                Every Space Shaped Around Unhurried Gatherings
-              </h2>
-              <p className="text-base leading-relaxed text-[#5C534B]">
-                Instead of rushing guests through a single crowded room, Relax
-                brings together distinct settings across our property—so families,
-                travellers, and small groups can choose the pace and atmosphere
-                that fits their visit.
+              <p className="mt-2.5 px-2 pb-1 text-xs text-[#2A2A2A]/75">
+                Relax Exterior Grounds — {businessInfo.locality},{" "}
+                {businessInfo.state}
               </p>
+            </div>
+          </div>
+        </section>
 
-              <dl className="space-y-3 border-t border-[#E6DDD0] pt-5 text-sm">
-                <div>
-                  <dt className="font-medium text-[#4A3728]">Location</dt>
-                  <dd className="text-[#5C534B]">{businessInfo.addressLine}</dd>
-                </div>
-                <div>
-                  <dt className="font-medium text-[#4A3728]">Opening Hours</dt>
-                  <dd className="flex items-center gap-2 text-[#5C534B]">
-                    <Clock className="h-4 w-4 shrink-0 text-[#4B5941]" aria-hidden="true" />
-                    <span>
-                      {businessInfo.openingHoursSummary ||
-                        "Hours to be confirmed in CMS"}
-                    </span>
-                  </dd>
-                </div>
-              </dl>
+        {/* Hospitality Philosophy + Interior Visual */}
+        <section className="grid items-center gap-10 border-t border-[#4A3728]/15 pt-14 lg:grid-cols-12">
+          <div className="order-2 lg:order-1 lg:col-span-6">
+            <div className="overflow-hidden rounded-2xl border border-[#4A3728]/20 bg-[#FAF6F0] p-2.5">
+              <SlotImage
+                slotKey="interiors"
+                overrides={imageSlotOverrides}
+                aspectRatio="4:3"
+                roundedClassName="rounded-xl"
+              />
+              <p className="mt-2.5 px-2 pb-1 text-xs text-[#2A2A2A]/75">
+                Warm Rustic Dining Interiors — Crafted for Unhurried Gatherings
+              </p>
             </div>
           </div>
 
-          <div className="mt-12 grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
-            <Card>
-              <CardHeader>
-                <UtensilsCrossed
-                  className="mb-2 h-5 w-5 text-[#A44A3F]"
-                  aria-hidden="true"
-                />
-                <CardTitle>Signature Kitchen</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <CardDescription>
-                  Slow-cooked dum biryani sits at the heart of our kitchen,
-                  paired with Indian curries, clay-oven tandoor, Chinese, pizza,
-                  and burgers.
-                </CardDescription>
-                <Link
-                  href="/menu"
-                  className="inline-block text-sm font-medium text-[#A44A3F] hover:underline underline-offset-4"
-                >
-                  Browse the Menu
-                </Link>
-              </CardContent>
-            </Card>
+          <div className="order-1 space-y-6 lg:order-2 lg:col-span-6">
+            <Badge variant="sage">Hospitality Philosophy</Badge>
+            <h2 className="font-serif text-3xl font-semibold text-[#4A3728] sm:text-4xl">
+              Unhurried Meals, Calm Stays &amp; Honest Craft
+            </h2>
 
-            <Card>
-              <CardHeader>
-                <Trees
-                  className="mb-2 h-5 w-5 text-[#4B5941]"
-                  aria-hidden="true"
-                />
-                <CardTitle>
-                  {diningAreaCount > 0
-                    ? `${diningAreaCount} Distinct Dining Areas`
-                    : "Multi-Setting Dining"}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <CardDescription>
-                  {diningAreaNames.length > 0
-                    ? `Choose from ${diningAreaNames.join(", ")}.`
-                    : "Air-conditioned dining halls, indoor seating, private cottages, and open-air lawn."}
-                </CardDescription>
-                <Link
-                  href="/dining"
-                  className="inline-block text-sm font-medium text-[#A44A3F] hover:underline underline-offset-4"
-                >
-                  View Dining Spaces
-                </Link>
-              </CardContent>
-            </Card>
-
-            {businessInfo.hasBarSpace && (
-              <Card>
-                <CardHeader>
-                  <Wine
-                    className="mb-2 h-5 w-5 text-[#4A3728]"
+            <div className="space-y-4">
+              <Card tone="warm">
+                <CardContent className="flex items-start gap-3.5 p-4">
+                  <Sparkles
+                    className="mt-0.5 h-5 w-5 shrink-0 text-[#A44A3F]"
                     aria-hidden="true"
                   />
-                  <CardTitle>Bar &amp; Social Lounge</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <CardDescription>
-                    {businessInfo.barNote ||
-                      "An inviting evening lounge and social dining space designed for relaxed conversation."}
-                  </CardDescription>
-                  <Link
-                    href="/bar-social"
-                    className="inline-block text-sm font-medium text-[#A44A3F] hover:underline underline-offset-4"
-                  >
-                    Visit Bar &amp; Social
-                  </Link>
+                  <div>
+                    <h3 className="font-serif text-xl font-semibold text-[#4A3728]">
+                      Signature Kitchen Discipline
+                    </h3>
+                    <p className="mt-1 text-sm leading-relaxed text-[#2A2A2A]/80">
+                      Every meal—from slow-sealed dum biryani to tandoor grills
+                      and regional Indian classics—is prepared fresh for family
+                      tables.
+                    </p>
+                  </div>
                 </CardContent>
               </Card>
-            )}
 
-            <Card>
-              <CardHeader>
-                <BedDouble
-                  className="mb-2 h-5 w-5 text-[#4A3728]"
-                  aria-hidden="true"
-                />
-                <CardTitle>Family AC Stays</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <CardDescription>
-                  {hasRooms
-                    ? "Comfortable air-conditioned family accommodation in Tehatta with direct staff-confirmed stay enquiries."
-                    : "Air-conditioned accommodation enquiries handled directly by the Relax team."}
-                </CardDescription>
-                <Link
-                  href="/rooms"
-                  className="inline-block text-sm font-medium text-[#A44A3F] hover:underline underline-offset-4"
-                >
-                  Explore AC Rooms
-                </Link>
-              </CardContent>
-            </Card>
+              <Card tone="warm">
+                <CardContent className="flex items-start gap-3.5 p-4">
+                  <Compass
+                    className="mt-0.5 h-5 w-5 shrink-0 text-[#7B8B6F]"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <h3 className="font-serif text-xl font-semibold text-[#4A3728]">
+                      Spaces for Every Mood
+                    </h3>
+                    <p className="mt-1 text-sm leading-relaxed text-[#2A2A2A]/80">
+                      Choose between cool air-conditioned dining halls, casual
+                      indoor seating, private rustic cottages, open-air garden
+                      lawns, or our social lounge.
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card tone="warm">
+                <CardContent className="flex items-start gap-3.5 p-4">
+                  <HeartHandshake
+                    className="mt-0.5 h-5 w-5 shrink-0 text-[#4A3728]"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <h3 className="font-serif text-xl font-semibold text-[#4A3728]">
+                      Personal Team Confirmation
+                    </h3>
+                    <p className="mt-1 text-sm leading-relaxed text-[#2A2A2A]/80">
+                      Table and room enquiries are personally reviewed by our
+                      hospitality team so families receive clear, accurate
+                      assistance.
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
+
+            <div className="flex flex-wrap gap-3 pt-1">
+              <Link
+                href="/menu"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#4A3728] px-5 py-2.5 text-sm font-medium text-[#F5EFE6] transition-colors hover:bg-[#3A2B1F]"
+              >
+                <span>Explore the Menu</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+              <Link
+                href="/rooms"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#4A3728]/30 px-5 py-2.5 text-sm font-medium text-[#4A3728] transition-colors hover:bg-[#4A3728]/8"
+              >
+                <span>View Family AC Rooms</span>
+              </Link>
+            </div>
           </div>
-        </div>
-      </section>
-    </>
+        </section>
+      </div>
+    </div>
   );
 }

@@ -1,33 +1,71 @@
+import { Pool } from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@prisma/client";
-import { Pool } from "pg";
-import { getEnv } from "./env";
+import { getDatabaseUrl, getPgPoolMax } from "@/lib/env";
 
-declare global {
-  var __relaxPgPool: Pool | undefined;
-  var __relaxPrisma: PrismaClient | undefined;
-}
+const globalForDb = globalThis as unknown as {
+  relaxPgPool?: Pool;
+  relaxPrisma?: PrismaClient;
+  relaxDbUrl?: string;
+};
 
 function createPrismaClient(): PrismaClient {
-  const { DATABASE_URL } = getEnv();
-  const pool =
-    globalThis.__relaxPgPool ??
-    new Pool({
-      connectionString: DATABASE_URL,
-      max: Number(process.env.PG_POOL_MAX || 5),
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
-    });
+  const connectionString = getDatabaseUrl();
+  const max = getPgPoolMax(connectionString);
 
-  globalThis.__relaxPgPool = pool;
+  const pool =
+    globalForDb.relaxPgPool && globalForDb.relaxDbUrl === connectionString
+      ? globalForDb.relaxPgPool
+      : new Pool({
+          connectionString,
+          max,
+          idleTimeoutMillis: 30_000,
+          connectionTimeoutMillis: 10_000,
+        });
+
+  if (process.env.NODE_ENV !== "production") {
+    globalForDb.relaxPgPool = pool;
+    globalForDb.relaxDbUrl = connectionString;
+  }
 
   const adapter = new PrismaPg(pool);
-  return new PrismaClient({
-    adapter,
-    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
-  });
+  return new PrismaClient({ adapter });
 }
 
-export const prisma: PrismaClient = globalThis.__relaxPrisma ?? createPrismaClient();
+export function getDb(): PrismaClient {
+  const connectionString = getDatabaseUrl();
+  if (
+    globalForDb.relaxPrisma &&
+    globalForDb.relaxDbUrl === connectionString
+  ) {
+    return globalForDb.relaxPrisma;
+  }
 
-globalThis.__relaxPrisma = prisma;
+  const client = createPrismaClient();
+  if (process.env.NODE_ENV !== "production") {
+    globalForDb.relaxPrisma = client;
+    globalForDb.relaxDbUrl = connectionString;
+  }
+  return client;
+}
+
+export const prisma: PrismaClient = getDb();
+
+export async function checkDatabaseHealth(): Promise<{
+  connected: boolean;
+  latencyMs: number;
+}> {
+  const startedAt = Date.now();
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    return {
+      connected: true,
+      latencyMs: Date.now() - startedAt,
+    };
+  } catch {
+    return {
+      connected: false,
+      latencyMs: Date.now() - startedAt,
+    };
+  }
+}

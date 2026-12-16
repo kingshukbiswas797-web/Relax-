@@ -1,165 +1,279 @@
-export const IMAGE_SLOT_KEYS = [
-  "hero",
-  "exterior",
-  "interiors",
-  "ac_dining",
-  "cottage_dining",
-  "garden_lawn",
-  "signature_biryani",
-  "food_categories",
-  "rooms",
-  "gallery",
-  "bar_social",
-] as const;
-
-export type ImageSlotKey = (typeof IMAGE_SLOT_KEYS)[number];
-
-export interface ImageSlotDefinition {
-  key: ImageSlotKey;
+export type ImageSlotDefinition = {
+  key: string;
   label: string;
-  aspectRatio: "16:9" | "4:3" | "16:10" | "1:1";
-  usage: string;
+  section: string;
+  aspectRatio: "16:9" | "4:3" | "3:2" | "1:1";
   defaultUrl: string;
-}
+  defaultAlt: string;
+};
 
-export interface ResolvedImageSlot extends ImageSlotDefinition {
-  imageUrl: string;
-  altText: string;
-  isPlaceholder: boolean;
-}
-
-export const IMAGE_SLOTS: Record<ImageSlotKey, ImageSlotDefinition> = {
+export const IMAGE_SLOTS = {
   hero: {
     key: "hero",
-    label: "Homepage Hero Banner",
+    label: "Homepage Hero",
+    section: "Home",
     aspectRatio: "16:9",
-    usage: "Homepage hero banner",
     defaultUrl: "/placeholders/hero.svg",
+    defaultAlt: "Relax hospitality sanctuary in Tehatta, West Bengal",
   },
   exterior: {
     key: "exterior",
     label: "Property Exterior",
+    section: "About & Gallery",
     aspectRatio: "4:3",
-    usage: "About & Gallery exterior",
     defaultUrl: "/placeholders/exterior.svg",
+    defaultAlt: "Relax exterior grounds and entrance in Tehatta",
   },
   interiors: {
     key: "interiors",
-    label: "Indoor Dining 3 & Interiors",
+    label: "Main Interiors",
+    section: "About & Dining",
     aspectRatio: "4:3",
-    usage: "Indoor Dining 3 & Interiors",
     defaultUrl: "/placeholders/interiors.svg",
+    defaultAlt: "Warm rustic interior dining room at Relax, Tehatta",
   },
-  ac_dining: {
-    key: "ac_dining",
-    label: "AC Dining 1 & 2",
+  ac_dining_1: {
+    key: "ac_dining_1",
+    label: "AC Dining 1",
+    section: "Dining Spaces",
     aspectRatio: "4:3",
-    usage: "AC Dining 1 & 2",
     defaultUrl: "/placeholders/ac_dining.svg",
+    defaultAlt: "AC Dining 1 hall at Relax, Tehatta",
+  },
+  ac_dining_2: {
+    key: "ac_dining_2",
+    label: "AC Dining 2",
+    section: "Dining Spaces",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/ac_dining.svg",
+    defaultAlt: "AC Dining 2 hall at Relax, Tehatta",
+  },
+  indoor_dining_3: {
+    key: "indoor_dining_3",
+    label: "Indoor Dining 3",
+    section: "Dining Spaces",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/interiors.svg",
+    defaultAlt: "Indoor Dining 3 hall at Relax, Tehatta",
   },
   cottage_dining: {
     key: "cottage_dining",
-    label: "Cottage Dining & Seating",
+    label: "Cottage Dining",
+    section: "Dining Spaces",
     aspectRatio: "4:3",
-    usage: "Cottage Dining & seating",
     defaultUrl: "/placeholders/cottage_dining.svg",
+    defaultAlt: "Private rustic cottage dining at Relax, Tehatta",
   },
   garden_lawn: {
     key: "garden_lawn",
     label: "Garden & Lawn",
-    aspectRatio: "16:10",
-    usage: "Garden & Lawn dining and outdoor gatherings",
+    section: "Dining Spaces",
+    aspectRatio: "16:9",
     defaultUrl: "/placeholders/garden_lawn.svg",
+    defaultAlt: "Open-air garden and lawn dining space at Relax, Tehatta",
   },
   signature_biryani: {
     key: "signature_biryani",
-    label: "Signature Biryani Spotlight",
+    label: "Signature Biryani",
+    section: "Kitchen Spotlight",
     aspectRatio: "4:3",
-    usage: "Biryani spotlight (Home & Menu)",
     defaultUrl: "/placeholders/signature_biryani.svg",
+    defaultAlt: "Relax Signature Dum Biryani in Tehatta",
   },
-  food_categories: {
-    key: "food_categories",
-    label: "Restaurant Menu Categories",
+  category_indian: {
+    key: "category_indian",
+    label: "Category: Indian",
+    section: "Menu",
     aspectRatio: "4:3",
-    usage: "Restaurant menu categories",
     defaultUrl: "/placeholders/food_categories.svg",
+    defaultAlt: "Indian curries and regional classics at Relax",
   },
-  rooms: {
-    key: "rooms",
-    label: "Family AC Rooms",
+  category_tandoor: {
+    key: "category_tandoor",
+    label: "Category: Tandoor",
+    section: "Menu",
     aspectRatio: "4:3",
-    usage: "Family AC Rooms",
+    defaultUrl: "/placeholders/food_categories.svg",
+    defaultAlt: "Clay-oven tandoor grills and breads at Relax",
+  },
+  category_chinese: {
+    key: "category_chinese",
+    label: "Category: Chinese",
+    section: "Menu",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/food_categories.svg",
+    defaultAlt: "Wok-tossed Indo-Chinese dishes at Relax",
+  },
+  category_pizza: {
+    key: "category_pizza",
+    label: "Category: Pizza",
+    section: "Menu",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/food_categories.svg",
+    defaultAlt: "Oven-baked pizzas at Relax",
+  },
+  category_burgers: {
+    key: "category_burgers",
+    label: "Category: Burgers",
+    section: "Menu",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/food_categories.svg",
+    defaultAlt: "Toasted gourmet burgers at Relax",
+  },
+  category_biryani: {
+    key: "category_biryani",
+    label: "Category: Biryani",
+    section: "Menu",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/signature_biryani.svg",
+    defaultAlt: "Signature dum biryani selection at Relax",
+  },
+  guest_rooms: {
+    key: "guest_rooms",
+    label: "Guest Rooms & Stays",
+    section: "Accommodation",
+    aspectRatio: "4:3",
     defaultUrl: "/placeholders/rooms.svg",
-  },
-  gallery: {
-    key: "gallery",
-    label: "Gallery Cover",
-    aspectRatio: "4:3",
-    usage: "Gallery fallback / cover",
-    defaultUrl: "/placeholders/gallery.svg",
+    defaultAlt: "Family AC guest rooms at Relax, Tehatta",
   },
   bar_social: {
     key: "bar_social",
     label: "Bar & Social Space",
-    aspectRatio: "16:10",
-    usage: "Bar & Social Space",
+    section: "Bar & Social",
+    aspectRatio: "4:3",
     defaultUrl: "/placeholders/bar_social.svg",
+    defaultAlt: "Bar and social lounge space at Relax, Tehatta",
   },
+  gallery_exterior: {
+    key: "gallery_exterior",
+    label: "Gallery: Exterior",
+    section: "Gallery",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/exterior.svg",
+    defaultAlt: "Relax Tehatta exterior gallery image",
+  },
+  gallery_interiors: {
+    key: "gallery_interiors",
+    label: "Gallery: Interiors",
+    section: "Gallery",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/interiors.svg",
+    defaultAlt: "Relax Tehatta interiors gallery image",
+  },
+  gallery_ac_dining: {
+    key: "gallery_ac_dining",
+    label: "Gallery: AC Dining",
+    section: "Gallery",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/ac_dining.svg",
+    defaultAlt: "Relax Tehatta AC dining gallery image",
+  },
+  gallery_cottage_dining: {
+    key: "gallery_cottage_dining",
+    label: "Gallery: Cottage Dining",
+    section: "Gallery",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/cottage_dining.svg",
+    defaultAlt: "Relax Tehatta cottage dining gallery image",
+  },
+  gallery_garden_lawn: {
+    key: "gallery_garden_lawn",
+    label: "Gallery: Garden & Lawn",
+    section: "Gallery",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/garden_lawn.svg",
+    defaultAlt: "Relax Tehatta garden and lawn gallery image",
+  },
+  gallery_signature_dishes: {
+    key: "gallery_signature_dishes",
+    label: "Gallery: Signature Dishes",
+    section: "Gallery",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/signature_biryani.svg",
+    defaultAlt: "Relax Tehatta signature dishes gallery image",
+  },
+  gallery_guest_rooms: {
+    key: "gallery_guest_rooms",
+    label: "Gallery: Guest Rooms",
+    section: "Gallery",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/rooms.svg",
+    defaultAlt: "Relax Tehatta guest rooms gallery image",
+  },
+  gallery_bar_social: {
+    key: "gallery_bar_social",
+    label: "Gallery: Bar & Social",
+    section: "Gallery",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/bar_social.svg",
+    defaultAlt: "Relax Tehatta bar and social space gallery image",
+  },
+  gallery_events_ambience: {
+    key: "gallery_events_ambience",
+    label: "Gallery: Events & Ambience",
+    section: "Gallery",
+    aspectRatio: "4:3",
+    defaultUrl: "/placeholders/gallery.svg",
+    defaultAlt: "Relax Tehatta events and evening ambience gallery image",
+  },
+} as const satisfies Record<string, ImageSlotDefinition>;
+
+export type ImageSlotKey = keyof typeof IMAGE_SLOTS;
+
+export const IMAGE_SLOT_LIST: ImageSlotDefinition[] = Object.values(IMAGE_SLOTS);
+
+export function isValidImageSlotKey(key: string): key is ImageSlotKey {
+  return Object.prototype.hasOwnProperty.call(IMAGE_SLOTS, key);
+}
+
+export function getImageSlot(key: string): ImageSlotDefinition | null {
+  if (!isValidImageSlotKey(key)) return null;
+  return IMAGE_SLOTS[key];
+}
+
+export type SlotMediaOverride = {
+  url?: string | null;
+  alt?: string | null;
 };
 
-export function isValidImageSlotKey(value: string): value is ImageSlotKey {
-  return (IMAGE_SLOT_KEYS as readonly string[]).includes(value);
+function isPlaceholderUrl(url: string): boolean {
+  return url.startsWith("/placeholders/");
 }
 
-export function getDefaultImageSlotsSetting(): Record<
-  ImageSlotKey,
-  { imageUrl: string; altText: string }
-> {
-  const result = {} as Record<ImageSlotKey, { imageUrl: string; altText: string }>;
-  for (const key of IMAGE_SLOT_KEYS) {
-    const def = IMAGE_SLOTS[key];
-    result[key] = {
-      imageUrl: def.defaultUrl,
-      altText: `${def.label} — Relax, Tehatta`,
-    };
-  }
-  return result;
-}
+export function resolveSlotMedia(
+  slotKey: string,
+  overrides?: Record<string, SlotMediaOverride | undefined> | null,
+  explicitUrl?: string | null,
+  explicitAlt?: string | null
+): { url: string; alt: string; aspectRatio: ImageSlotDefinition["aspectRatio"] } {
+  const def = getImageSlot(slotKey) ?? IMAGE_SLOTS.interiors;
+  const override = overrides?.[slotKey];
 
-export function resolveImageSlots(
-  storedJson: unknown
-): Record<ImageSlotKey, ResolvedImageSlot> {
-  const input =
-    storedJson && typeof storedJson === "object" && !Array.isArray(storedJson)
-      ? (storedJson as Record<string, unknown>)
-      : {};
+  const cleanExplicitUrl = explicitUrl?.trim() || "";
+  const cleanOverrideUrl = override?.url?.trim() || "";
+  const cleanExplicitAlt = explicitAlt?.trim() || "";
+  const cleanOverrideAlt = override?.alt?.trim() || "";
 
-  const resolved = {} as Record<ImageSlotKey, ResolvedImageSlot>;
+  const hasCustomExplicitUrl =
+    cleanExplicitUrl.length > 0 && !isPlaceholderUrl(cleanExplicitUrl);
 
-  for (const key of IMAGE_SLOT_KEYS) {
-    const def = IMAGE_SLOTS[key];
-    const entry = input[key];
-    let imageUrl = def.defaultUrl;
-    let altText = `${def.label} — Relax, Tehatta`;
+  let url: string;
+  let alt: string;
 
-    if (entry && typeof entry === "object" && !Array.isArray(entry)) {
-      const rec = entry as Record<string, unknown>;
-      if (typeof rec.imageUrl === "string" && rec.imageUrl.trim()) {
-        imageUrl = rec.imageUrl.trim();
-      }
-      if (typeof rec.altText === "string" && rec.altText.trim()) {
-        altText = rec.altText.trim();
-      }
-    }
-
-    resolved[key] = {
-      ...def,
-      imageUrl,
-      altText,
-      isPlaceholder: imageUrl.startsWith("/placeholders/"),
-    };
+  if (hasCustomExplicitUrl) {
+    url = cleanExplicitUrl;
+    alt = cleanExplicitAlt || cleanOverrideAlt || def.defaultAlt;
+  } else if (cleanOverrideUrl.length > 0) {
+    url = cleanOverrideUrl;
+    alt = cleanOverrideAlt || cleanExplicitAlt || def.defaultAlt;
+  } else {
+    url = cleanExplicitUrl || def.defaultUrl;
+    alt = cleanExplicitAlt || cleanOverrideAlt || def.defaultAlt;
   }
 
-  return resolved;
+  return {
+    url,
+    alt,
+    aspectRatio: def.aspectRatio,
+  };
 }

@@ -1,878 +1,1141 @@
-import fs from "node:fs";
-import path from "node:path";
+import { existsSync } from "node:fs";
+import bcrypt from "bcryptjs";
+import { Pool } from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 import {
+  AdminRole,
   DietaryType,
   DiningAreaType,
   GalleryCategory,
   PrismaClient,
+  SettingCategory,
+  SocialPlatform,
+  StorageProvider,
 } from "@prisma/client";
-import { Pool } from "pg";
-import { hashPassword } from "../src/lib/auth";
-import { getDefaultImageSlotsSetting } from "../src/lib/image-slots";
 
-const envPath = path.resolve(process.cwd(), ".env");
-if (fs.existsSync(envPath) && typeof process.loadEnvFile === "function") {
-  try {
-    process.loadEnvFile(envPath);
-  } catch {
-    // Ignore optional .env load issues
-  }
+if (
+  !process.env.DATABASE_URL &&
+  existsSync(".env") &&
+  typeof process.loadEnvFile === "function"
+) {
+  process.loadEnvFile(".env");
 }
 
-const connectionString =
-  process.env.DATABASE_URL ||
+const DEFAULT_LOCAL_URL =
   "postgresql://postgres:postgres@127.0.0.1:55432/postgres?sslmode=disable";
 
-const pool = new Pool({ connectionString, max: 5 });
-const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
+const connectionString = process.env.DATABASE_URL || DEFAULT_LOCAL_URL;
+const pool = new Pool({
+  connectionString,
+  max: Number.parseInt(process.env.PG_POOL_MAX || "2", 10) || 2,
+});
+const adapter = new PrismaPg(pool);
+const prisma = new PrismaClient({ adapter });
 
 async function main() {
-  console.log("[seed] Starting idempotent R5-compliant seed for Relax, Tehatta...");
+  const adminEmail = (
+    process.env.SEED_ADMIN_EMAIL || "admin@relaxtehatta.local"
+  )
+    .trim()
+    .toLowerCase();
+  const adminPassword = process.env.SEED_ADMIN_PASSWORD || "RelaxAdmin!2026";
+  const staffEmail = (
+    process.env.SEED_STAFF_EMAIL || "staff@relaxtehatta.local"
+  )
+    .trim()
+    .toLowerCase();
+  const staffPassword = process.env.SEED_STAFF_PASSWORD || "RelaxStaff!2026";
 
-  // 1. Admin & Staff accounts
-  const adminEmail = (process.env.SEED_ADMIN_EMAIL || "admin@relaxtehatta.local").toLowerCase();
-  const adminName = process.env.SEED_ADMIN_NAME || "Relax Administrator";
-  const adminPassword = process.env.SEED_ADMIN_PASSWORD || "ChangeMeAdmin!2026";
-
-  const staffEmail = (process.env.SEED_STAFF_EMAIL || "staff@relaxtehatta.local").toLowerCase();
-  const staffName = process.env.SEED_STAFF_NAME || "Relax Front Desk Staff";
-  const staffPassword = process.env.SEED_STAFF_PASSWORD || "ChangeMeStaff!2026";
+  const [adminPasswordHash, staffPasswordHash] = await Promise.all([
+    bcrypt.hash(adminPassword, 10),
+    bcrypt.hash(staffPassword, 10),
+  ]);
 
   const adminUser = await prisma.adminUser.upsert({
     where: { email: adminEmail },
     update: {
-      name: adminName,
-      role: "ADMIN",
+      name: "Relax Administrator",
+      passwordHash: adminPasswordHash,
+      role: AdminRole.ADMIN,
       isActive: true,
-      passwordHash: hashPassword(adminPassword),
     },
     create: {
-      name: adminName,
+      name: "Relax Administrator",
       email: adminEmail,
-      role: "ADMIN",
+      passwordHash: adminPasswordHash,
+      role: AdminRole.ADMIN,
       isActive: true,
-      passwordHash: hashPassword(adminPassword),
     },
   });
 
   await prisma.adminUser.upsert({
     where: { email: staffEmail },
     update: {
-      name: staffName,
-      role: "STAFF",
+      name: "Relax Hospitality Staff",
+      passwordHash: staffPasswordHash,
+      role: AdminRole.STAFF,
       isActive: true,
-      passwordHash: hashPassword(staffPassword),
     },
     create: {
-      name: staffName,
+      name: "Relax Hospitality Staff",
       email: staffEmail,
-      role: "STAFF",
+      passwordHash: staffPasswordHash,
+      role: AdminRole.STAFF,
       isActive: true,
-      passwordHash: hashPassword(staffPassword),
     },
   });
 
-  // 2. Exact 7 Menu Categories
-  const categorySeeds = [
-    {
-      name: "Biryani",
-      slug: "biryani",
-      description:
-        "Our signature slow-cooked dum biryani crafted with fragrant aged basmati, warming whole spices, and tender cuts.",
-      displayOrder: 1,
-      isFeatured: true,
-    },
+  // -------------------------------------------------------------------------
+  // 7 Menu Categories
+  // -------------------------------------------------------------------------
+  const categoriesData = [
     {
       name: "Indian",
       slug: "indian",
       description:
-        "Comforting regional and North Indian curries, dals, and slow-simmered gravies prepared for family dining.",
-      displayOrder: 2,
+        "Comforting regional and North Indian gravies, slow-simmered dals, and seasonal vegetable preparations.",
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Indian cuisine placeholder at Relax, Tehatta",
+      slotKey: "category_indian",
+      displayOrder: 1,
+      isActive: true,
       isFeatured: false,
+      seoTitle: "Indian Cuisine | Relax, Tehatta",
+      seoDescription:
+        "Traditional Indian curries, dals, and breads served fresh at Relax in Tehatta.",
     },
     {
       name: "Tandoor",
       slug: "tandoor",
       description:
-        "Char-grilled kebabs, tikkas, and freshly baked Indian flatbreads straight from the clay oven.",
-      displayOrder: 3,
+        "Char-grilled kebabs, tikkas, and crisp clay-oven flatbreads finished with aromatic spices.",
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Tandoor specialties placeholder at Relax, Tehatta",
+      slotKey: "category_tandoor",
+      displayOrder: 2,
+      isActive: true,
       isFeatured: false,
+      seoTitle: "Tandoor Kitchen | Relax, Tehatta",
+      seoDescription:
+        "Clay-oven tandoori kebabs and freshly baked naan at Relax, Tehatta.",
     },
     {
       name: "Chinese",
       slug: "chinese",
       description:
-        "Wok-tossed Indo-Chinese favourites, crispy starters, noodles, and aromatic fried rice.",
-      displayOrder: 4,
+        "Wok-tossed noodles, fried rice, and Indo-Chinese favourites prepared to order for family dining.",
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Indo-Chinese dishes placeholder at Relax, Tehatta",
+      slotKey: "category_chinese",
+      displayOrder: 3,
+      isActive: true,
       isFeatured: false,
+      seoTitle: "Chinese & Wok Dishes | Relax, Tehatta",
+      seoDescription:
+        "Freshly wok-tossed Indo-Chinese starters, rice, and noodles at Relax.",
     },
     {
       name: "Pizza",
       slug: "pizza",
       description:
-        "Freshly baked thin and classic crust pizzas with garden vegetables and savoury toppings.",
-      displayOrder: 5,
+        "Crisp oven-baked pizzas topped with house-style sauces, vegetables, and classic savoury combinations.",
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Oven-baked pizza placeholder at Relax, Tehatta",
+      slotKey: "category_pizza",
+      displayOrder: 4,
+      isActive: true,
       isFeatured: false,
+      seoTitle: "Pizzas | Relax, Tehatta",
+      seoDescription:
+        "Hand-stretched pizzas baked fresh for casual dining and family gatherings at Relax.",
     },
     {
       name: "Burgers",
       slug: "burgers",
       description:
-        "House-assembled crispy veg and grilled chicken burgers served warm for casual bites.",
-      displayOrder: 6,
+        "Toasted brioche-style buns layered with crispy or grilled patties, fresh greens, and house sauces.",
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Gourmet burgers placeholder at Relax, Tehatta",
+      slotKey: "category_burgers",
+      displayOrder: 5,
+      isActive: true,
       isFeatured: false,
+      seoTitle: "Burgers | Relax, Tehatta",
+      seoDescription:
+        "Freshly assembled vegetarian and chicken burgers served at Relax, Tehatta.",
+    },
+    {
+      name: "Biryani",
+      slug: "biryani",
+      description:
+        "Our house pride—fragrant long-grain basmati rice layered with saffron, whole spices, and slow-cooked dum flavours.",
+      imageUrl: "/placeholders/signature_biryani.svg",
+      imageAlt: "Signature Biryani placeholder at Relax, Tehatta",
+      slotKey: "category_biryani",
+      displayOrder: 6,
+      isActive: true,
+      isFeatured: true,
+      seoTitle: "Signature Biryani | Relax, Tehatta",
+      seoDescription:
+        "Explore Relax's signature dum biryani selection in Tehatta, West Bengal.",
     },
     {
       name: "Special Recommendations",
       slug: "special-recommendations",
       description:
-        "Chef-curated house highlights recommended for first-time visitors and celebratory family tables.",
+        "Chef-curated favourites and signature Relax plates recommended for first-time visitors and family tables.",
+      imageUrl: "/placeholders/signature_biryani.svg",
+      imageAlt: "Chef special recommendations placeholder at Relax, Tehatta",
+      slotKey: "signature_biryani",
       displayOrder: 7,
+      isActive: true,
       isFeatured: true,
+      seoTitle: "Special Recommendations | Relax, Tehatta",
+      seoDescription:
+        "House-recommended dishes curated by the kitchen team at Relax, Tehatta.",
     },
   ];
 
   const categoryMap = new Map<string, string>();
-  for (const cat of categorySeeds) {
+  for (const cat of categoriesData) {
     const record = await prisma.menuCategory.upsert({
       where: { slug: cat.slug },
-      update: {
-        name: cat.name,
-        description: cat.description,
-        displayOrder: cat.displayOrder,
-        isFeatured: cat.isFeatured,
-        isActive: true,
-      },
-      create: {
-        ...cat,
-        isActive: true,
-      },
+      update: cat,
+      create: cat,
     });
     categoryMap.set(cat.slug, record.id);
   }
 
-  // 3. Representative Menu Items (R5: price MUST remain null until set in CMS)
-  const itemSeeds: Array<{
-    categorySlug: string;
-    name: string;
-    slug: string;
-    description: string;
-    dietaryType: DietaryType;
-    isFeatured: boolean;
-    isSpecialRecommendation: boolean;
-    spiceLevel: string | null;
-    tags: string[];
-    imageUrl: string;
-    imageSlotKey: string;
-    displayOrder: number;
-  }> = [
+  // -------------------------------------------------------------------------
+  // Starter Menu Items (R4 strict: priceInPaise: null, priceDisplayLabel: null)
+  // -------------------------------------------------------------------------
+  const menuItemsData = [
+    {
+      categorySlug: "biryani",
+      name: "Relax Signature Mutton Dum Biryani",
+      slug: "relax-signature-mutton-dum-biryani",
+      description:
+        "Tender marinated mutton slow-cooked on dum with aged basmati rice, caramelised onions, saffron, and gentle whole spices.",
+      dietaryType: DietaryType.NON_VEG,
+      specialTags: ["House Signature", "Slow Dum Cooked"],
+      spiceLevel: 2,
+      isFeatured: true,
+      isRecommended: true,
+      displayOrder: 1,
+      imageUrl: "/placeholders/signature_biryani.svg",
+      imageAlt: "Relax Signature Mutton Dum Biryani placeholder",
+      slotKey: "signature_biryani",
+    },
     {
       categorySlug: "biryani",
       name: "Relax Signature Chicken Dum Biryani",
       slug: "relax-signature-chicken-dum-biryani",
       description:
-        "Fragrant long-grain basmati layered with marinated chicken, saffron milk, caramelised onions, and whole garam masala sealed on slow dum.",
-      dietaryType: "NON_VEG",
+        "Fragrant long-grain basmati rice layered with spiced chicken, fresh mint, and aromatic ghee.",
+      dietaryType: DietaryType.NON_VEG,
+      specialTags: ["House Signature", "Guest Favourite"],
+      spiceLevel: 2,
       isFeatured: true,
-      isSpecialRecommendation: true,
-      spiceLevel: "Medium",
-      tags: ["Signature", "Dum Cooked", "House Favourite"],
-      imageUrl: "/placeholders/signature_biryani.svg",
-      imageSlotKey: "signature_biryani",
-      displayOrder: 1,
-    },
-    {
-      categorySlug: "biryani",
-      name: "Royal Mutton Dum Biryani",
-      slug: "royal-mutton-dum-biryani",
-      description:
-        "Succulent slow-braised mutton paired with aromatic basmati, rose water, and traditional Bengali-style spiced potato.",
-      dietaryType: "NON_VEG",
-      isFeatured: true,
-      isSpecialRecommendation: true,
-      spiceLevel: "Medium",
-      tags: ["Signature", "Chef's Pride"],
-      imageUrl: "/placeholders/signature_biryani.svg",
-      imageSlotKey: "signature_biryani",
+      isRecommended: true,
       displayOrder: 2,
+      imageUrl: "/placeholders/signature_biryani.svg",
+      imageAlt: "Relax Signature Chicken Dum Biryani placeholder",
+      slotKey: "category_biryani",
     },
     {
       categorySlug: "biryani",
-      name: "Subz Handi Dum Biryani",
-      slug: "subz-handi-dum-biryani",
+      name: "Subz Zafrani Vegetable Biryani",
+      slug: "subz-zafrani-vegetable-biryani",
       description:
-        "Seasonal vegetables, paneer cubes, and aromatic herbs slow-steamed with aged basmati and served with house raita.",
-      dietaryType: "VEG",
-      isFeatured: true,
-      isSpecialRecommendation: false,
-      spiceLevel: "Mild",
-      tags: ["Vegetarian", "Dum Cooked"],
-      imageUrl: "/placeholders/signature_biryani.svg",
-      imageSlotKey: "signature_biryani",
+        "Seasonal garden vegetables and paneer simmered with saffron-infused basmati rice and roasted cashews.",
+      dietaryType: DietaryType.VEG,
+      specialTags: ["Vegetarian", "Aromatic"],
+      spiceLevel: 1,
+      isFeatured: false,
+      isRecommended: true,
       displayOrder: 3,
+      imageUrl: "/placeholders/signature_biryani.svg",
+      imageAlt: "Subz Zafrani Vegetable Biryani placeholder",
+      slotKey: "category_biryani",
     },
     {
       categorySlug: "indian",
       name: "Paneer Butter Masala",
       slug: "paneer-butter-masala",
       description:
-        "Soft cottage cheese cubes simmered in a velvety tomato-cashew gravy finished with kasuri methi.",
-      dietaryType: "VEG",
+        "Soft cottage cheese cubes folded into a velvety tomato-cashew gravy finished with butter and kasuri methi.",
+      dietaryType: DietaryType.VEG,
+      specialTags: ["Family Favourite"],
+      spiceLevel: 1,
       isFeatured: false,
-      isSpecialRecommendation: false,
-      spiceLevel: "Mild",
-      tags: ["Family Classic"],
-      imageUrl: "/placeholders/food_categories.svg",
-      imageSlotKey: "food_categories",
+      isRecommended: true,
       displayOrder: 1,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Paneer Butter Masala placeholder",
+      slotKey: "category_indian",
     },
     {
       categorySlug: "indian",
-      name: "Chicken Kosha",
-      slug: "chicken-kosha",
+      name: "Slow-Simmered Dal Makhani",
+      slug: "slow-simmered-dal-makhani",
       description:
-        "Slow-caramelised onion and spice gravy coating tender chicken in classic Bengal comfort style.",
-      dietaryType: "NON_VEG",
-      isFeatured: true,
-      isSpecialRecommendation: false,
-      spiceLevel: "Medium",
-      tags: ["Regional Favourite"],
-      imageUrl: "/placeholders/food_categories.svg",
-      imageSlotKey: "food_categories",
+        "Whole black lentils simmered gently with cream, butter, and warm spices for rich North Indian comfort.",
+      dietaryType: DietaryType.VEG,
+      specialTags: ["Slow Cooked"],
+      spiceLevel: 1,
+      isFeatured: false,
+      isRecommended: false,
       displayOrder: 2,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Dal Makhani placeholder",
+      slotKey: "category_indian",
+    },
+    {
+      categorySlug: "indian",
+      name: "Homestyle Chicken Kosha",
+      slug: "homestyle-chicken-kosha",
+      description:
+        "Classic Bengali slow-braised chicken in a deeply caramelised onion, ginger, and roasted spice masala.",
+      dietaryType: DietaryType.NON_VEG,
+      specialTags: ["Regional Classic"],
+      spiceLevel: 3,
+      isFeatured: false,
+      isRecommended: true,
+      displayOrder: 3,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Homestyle Chicken Kosha placeholder",
+      slotKey: "category_indian",
     },
     {
       categorySlug: "tandoor",
-      name: "Chicken Tikka Kebab",
-      slug: "chicken-tikka-kebab",
+      name: "Murgh Malai Kebab",
+      slug: "murgh-malai-kebab",
       description:
-        "Boneless chicken morsels marinated in hung curd and smoky spices, roasted over charcoal in the tandoor.",
-      dietaryType: "NON_VEG",
-      isFeatured: true,
-      isSpecialRecommendation: false,
-      spiceLevel: "Medium",
-      tags: ["Char-Grilled"],
-      imageUrl: "/placeholders/food_categories.svg",
-      imageSlotKey: "food_categories",
+        "Succulent boneless chicken marinated in cream, cheese, cardamom, and white pepper, roasted in the clay tandoor.",
+      dietaryType: DietaryType.NON_VEG,
+      specialTags: ["Char-Grilled"],
+      spiceLevel: 1,
+      isFeatured: false,
+      isRecommended: true,
       displayOrder: 1,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Murgh Malai Kebab placeholder",
+      slotKey: "category_tandoor",
     },
     {
       categorySlug: "tandoor",
-      name: "Tandoori Butter Naan",
-      slug: "tandoori-butter-naan",
+      name: "Paneer Tikka Shashlik",
+      slug: "paneer-tikka-shashlik",
       description:
-        "Pillowy leavened flatbread blistered on the clay tandoor wall and brushed with melted butter.",
-      dietaryType: "VEG",
+        "Skewered cottage cheese, bell peppers, and onions glazed with spiced curd and finished over glowing charcoal.",
+      dietaryType: DietaryType.VEG,
+      specialTags: ["Tandoor Starter"],
+      spiceLevel: 2,
       isFeatured: false,
-      isSpecialRecommendation: false,
-      spiceLevel: null,
-      tags: ["Tandoor Bread"],
-      imageUrl: "/placeholders/food_categories.svg",
-      imageSlotKey: "food_categories",
+      isRecommended: false,
       displayOrder: 2,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Paneer Tikka Shashlik placeholder",
+      slotKey: "category_tandoor",
     },
     {
       categorySlug: "chinese",
-      name: "Chilli Chicken Dry",
-      slug: "chilli-chicken-dry",
+      name: "Wok-Tossed Chilli Chicken",
+      slug: "wok-tossed-chilli-chicken",
       description:
-        "Crisp chicken tossed over high flame with bell peppers, spring onions, garlic, and savoury soy-chilli glaze.",
-      dietaryType: "NON_VEG",
+        "Crisp chicken morsels tossed in a smoky soy, garlic, and fresh green chilli glaze with spring onions.",
+      dietaryType: DietaryType.NON_VEG,
+      specialTags: ["Wok Classic"],
+      spiceLevel: 3,
       isFeatured: false,
-      isSpecialRecommendation: false,
-      spiceLevel: "Medium-High",
-      tags: ["Wok Tossed"],
-      imageUrl: "/placeholders/food_categories.svg",
-      imageSlotKey: "food_categories",
+      isRecommended: true,
       displayOrder: 1,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Chilli Chicken placeholder",
+      slotKey: "category_chinese",
     },
     {
       categorySlug: "chinese",
-      name: "Veg Hakka Noodles",
-      slug: "veg-hakka-noodles",
+      name: "Classic Veg Hakka Noodles",
+      slug: "classic-veg-hakka-noodles",
       description:
-        "Smoky wok-seared noodles with crisp julienned vegetables, white pepper, and toasted sesame oil.",
-      dietaryType: "VEG",
+        "High-flame wok noodles tossed with julienned cabbage, carrots, peppers, and toasted sesame aromatics.",
+      dietaryType: DietaryType.VEGAN,
+      specialTags: ["Vegan Friendly"],
+      spiceLevel: 1,
       isFeatured: false,
-      isSpecialRecommendation: false,
-      spiceLevel: "Mild",
-      tags: ["Vegetarian"],
-      imageUrl: "/placeholders/food_categories.svg",
-      imageSlotKey: "food_categories",
+      isRecommended: false,
       displayOrder: 2,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Veg Hakka Noodles placeholder",
+      slotKey: "category_chinese",
     },
     {
       categorySlug: "pizza",
       name: "Garden Farmhouse Pizza",
       slug: "garden-farmhouse-pizza",
       description:
-        "Hand-stretched crust layered with slow-simmered tomato sauce, mozzarella, roasted peppers, onions, and olives.",
-      dietaryType: "VEG",
+        "Crisp golden crust layered with herb tomato sauce, sweet corn, bell peppers, onions, and mozzarella.",
+      dietaryType: DietaryType.VEG,
+      specialTags: ["Oven Baked"],
+      spiceLevel: 1,
       isFeatured: false,
-      isSpecialRecommendation: false,
-      spiceLevel: "Mild",
-      tags: ["Oven Baked"],
-      imageUrl: "/placeholders/food_categories.svg",
-      imageSlotKey: "food_categories",
+      isRecommended: false,
       displayOrder: 1,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Garden Farmhouse Pizza placeholder",
+      slotKey: "category_pizza",
+    },
+    {
+      categorySlug: "pizza",
+      name: "Smoked Tandoori Chicken Pizza",
+      slug: "smoked-tandoori-chicken-pizza",
+      description:
+        "Char-grilled tandoori chicken strips, red onions, and fresh coriander baked on a crisp pizza base.",
+      dietaryType: DietaryType.NON_VEG,
+      specialTags: ["Fusion Favourite"],
+      spiceLevel: 2,
+      isFeatured: false,
+      isRecommended: true,
+      displayOrder: 2,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Smoked Tandoori Chicken Pizza placeholder",
+      slotKey: "category_pizza",
     },
     {
       categorySlug: "burgers",
-      name: "Relax Crispy Herb Burger",
-      slug: "relax-crispy-herb-burger",
+      name: "Crispy Herb Veg Burger",
+      slug: "crispy-herb-veg-burger",
       description:
-        "Golden vegetable and herb patty with crisp lettuce, house dressing, and toasted sesame bun.",
-      dietaryType: "VEG",
+        "Golden vegetable and herb patty with crisp lettuce, tomato, and creamy house dressing in a toasted bun.",
+      dietaryType: DietaryType.VEG,
+      specialTags: ["Quick Bite"],
+      spiceLevel: 1,
       isFeatured: false,
-      isSpecialRecommendation: false,
-      spiceLevel: "Mild",
-      tags: ["Casual Bite"],
-      imageUrl: "/placeholders/food_categories.svg",
-      imageSlotKey: "food_categories",
+      isRecommended: false,
       displayOrder: 1,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Crispy Herb Veg Burger placeholder",
+      slotKey: "category_burgers",
+    },
+    {
+      categorySlug: "burgers",
+      name: "Char-Grilled Chicken Burger",
+      slug: "char-grilled-chicken-burger",
+      description:
+        "Juicy spiced chicken fillet with pickled slaw, melted cheese, and pepper mayo on a warm bun.",
+      dietaryType: DietaryType.NON_VEG,
+      specialTags: ["Grilled"],
+      spiceLevel: 2,
+      isFeatured: false,
+      isRecommended: false,
+      displayOrder: 2,
+      imageUrl: "/placeholders/food_categories.svg",
+      imageAlt: "Char-Grilled Chicken Burger placeholder",
+      slotKey: "category_burgers",
     },
     {
       categorySlug: "special-recommendations",
-      name: "Relax Family Platter",
-      slug: "relax-family-platter",
+      name: "Relax Royal Biryani Platter",
+      slug: "relax-royal-biryani-platter",
       description:
-        "A curated sharing assortment combining tandoor starters, signature biryani portions, and house accompaniments.",
-      dietaryType: "NON_VEG",
+        "Chef-recommended signature dum biryani pairing accompanied by burhani-style raita and roasted tandoori accompaniment.",
+      dietaryType: DietaryType.NON_VEG,
+      specialTags: ["Chef's Pick", "Signature Experience"],
+      spiceLevel: 2,
       isFeatured: true,
-      isSpecialRecommendation: true,
-      spiceLevel: "Medium",
-      tags: ["Chef Recommendation", "Sharing"],
-      imageUrl: "/placeholders/signature_biryani.svg",
-      imageSlotKey: "signature_biryani",
+      isRecommended: true,
       displayOrder: 1,
+      imageUrl: "/placeholders/signature_biryani.svg",
+      imageAlt: "Relax Royal Biryani Platter placeholder",
+      slotKey: "signature_biryani",
     },
   ];
 
-  for (const item of itemSeeds) {
+  for (const item of menuItemsData) {
     const categoryId = categoryMap.get(item.categorySlug);
     if (!categoryId) continue;
 
+    const payload = {
+      categoryId,
+      name: item.name,
+      slug: item.slug,
+      description: item.description,
+      priceInPaise: null,
+      currency: "INR",
+      priceDisplayLabel: null,
+      dietaryType: item.dietaryType,
+      specialTags: item.specialTags,
+      spiceLevel: item.spiceLevel,
+      isFeatured: item.isFeatured,
+      isRecommended: item.isRecommended,
+      isAvailable: true,
+      isOrderable: false,
+      prepTimeMinutes: null,
+      taxRateBps: null,
+      imageUrl: item.imageUrl,
+      imageAlt: item.imageAlt,
+      slotKey: item.slotKey,
+      displayOrder: item.displayOrder,
+    };
+
     await prisma.menuItem.upsert({
       where: { slug: item.slug },
-      update: {
-        categoryId,
-        name: item.name,
-        description: item.description,
-        price: null,
-        priceNote: "Price to be updated in CMS",
-        currency: "INR",
-        imageUrl: item.imageUrl,
-        imageSlotKey: item.imageSlotKey,
-        isAvailable: true,
-        isFeatured: item.isFeatured,
-        isSpecialRecommendation: item.isSpecialRecommendation,
-        dietaryType: item.dietaryType,
-        spiceLevel: item.spiceLevel,
-        tags: item.tags,
-        displayOrder: item.displayOrder,
-      },
-      create: {
-        categoryId,
-        name: item.name,
-        slug: item.slug,
-        description: item.description,
-        price: null,
-        priceNote: "Price to be updated in CMS",
-        currency: "INR",
-        imageUrl: item.imageUrl,
-        imageSlotKey: item.imageSlotKey,
-        isAvailable: true,
-        isFeatured: item.isFeatured,
-        isSpecialRecommendation: item.isSpecialRecommendation,
-        dietaryType: item.dietaryType,
-        spiceLevel: item.spiceLevel,
-        tags: item.tags,
-        displayOrder: item.displayOrder,
-      },
+      update: payload,
+      create: payload,
     });
   }
 
-  // 4. Exact 5 Dining Areas (capacity: null until configured in CMS)
-  const diningAreaSeeds: Array<{
-    name: string;
-    slug: string;
-    areaType: DiningAreaType;
-    description: string;
-    seatingNotes: string;
-    features: string[];
-    imageUrl: string;
-    imageSlotKey: string;
-    isAc: boolean;
-    displayOrder: number;
-  }> = [
+  // -------------------------------------------------------------------------
+  // 6 Dining Areas (R4 strict: capacity, minPartySize, maxPartySize all null)
+  // -------------------------------------------------------------------------
+  const diningAreasData = [
     {
       name: "AC Dining 1",
       slug: "ac-dining-1",
-      areaType: "AC_DINING",
+      areaType: DiningAreaType.AC_DINING,
+      shortTagline: "Cool, composed comfort for unhurried family meals",
       description:
-        "Our primary climate-controlled family dining hall designed with warm timber tones and comfortable seating for everyday meals and weekend gatherings.",
-      seatingNotes: "Seating capacity can be configured in the CMS.",
-      features: ["Air-Conditioned", "Family Seating", "Full Table Service"],
+        "Our primary air-conditioned dining hall designed with warm earthy finishes, calm acoustic comfort, and attentive table service for families and small celebrations.",
+      highlights: [
+        "Climate-controlled comfort",
+        "Family-friendly table layouts",
+        "Full multi-cuisine table service",
+      ],
+      capacity: null,
+      minPartySize: null,
+      maxPartySize: null,
+      isAirConditioned: true,
+      isReservable: true,
+      isFeatured: true,
+      isActive: true,
       imageUrl: "/placeholders/ac_dining.svg",
-      imageSlotKey: "ac_dining",
-      isAc: true,
+      imageAlt: "AC Dining 1 hall placeholder at Relax, Tehatta",
+      slotKey: "ac_dining_1",
       displayOrder: 1,
     },
     {
       name: "AC Dining 2",
       slug: "ac-dining-2",
-      areaType: "AC_DINING",
+      areaType: DiningAreaType.AC_DINING,
+      shortTagline: "Intimate air-conditioned setting for group dinners",
       description:
-        "A dedicated secondary air-conditioned hall ideal for extended family dinners, quiet lunches, and small group celebrations.",
-      seatingNotes: "Seating capacity can be configured in the CMS.",
-      features: ["Air-Conditioned", "Group Friendly", "Quiet Ambience"],
+        "A quiet sister air-conditioned dining space suited to extended family gatherings, weekday lunches, and relaxed evening meals away from the bustle.",
+      highlights: [
+        "Climate-controlled interior",
+        "Suited to family & group dining",
+        "Warm rustic lighting",
+      ],
+      capacity: null,
+      minPartySize: null,
+      maxPartySize: null,
+      isAirConditioned: true,
+      isReservable: true,
+      isFeatured: false,
+      isActive: true,
       imageUrl: "/placeholders/ac_dining.svg",
-      imageSlotKey: "ac_dining",
-      isAc: true,
+      imageAlt: "AC Dining 2 hall placeholder at Relax, Tehatta",
+      slotKey: "ac_dining_2",
       displayOrder: 2,
     },
     {
       name: "Indoor Dining 3",
       slug: "indoor-dining-3",
-      areaType: "INDOOR_DINING",
+      areaType: DiningAreaType.INDOOR_DINING,
+      shortTagline: "Breezy, welcoming indoor hall for everyday dining",
       description:
-        "An airy, well-ventilated indoor dining space blending rustic brickwork and warm lighting for relaxed casual dining.",
-      seatingNotes: "Seating capacity can be configured in the CMS.",
-      features: ["Indoor Covered", "Breezy Layout", "Casual Dining"],
+        "An open, sunlit indoor dining space built for casual lunches, quick tea-time plates, and friendly neighbourhood conversations.",
+      highlights: [
+        "Open indoor seating",
+        "Ideal for casual lunches & quick stops",
+        "Easy access to main kitchen",
+      ],
+      capacity: null,
+      minPartySize: null,
+      maxPartySize: null,
+      isAirConditioned: false,
+      isReservable: true,
+      isFeatured: false,
+      isActive: true,
       imageUrl: "/placeholders/interiors.svg",
-      imageSlotKey: "interiors",
-      isAc: false,
+      imageAlt: "Indoor Dining 3 hall placeholder at Relax, Tehatta",
+      slotKey: "indoor_dining_3",
       displayOrder: 3,
     },
     {
       name: "Cottage Dining",
       slug: "cottage-dining",
-      areaType: "COTTAGE_DINING",
+      areaType: DiningAreaType.COTTAGE_DINING,
+      shortTagline: "Private rustic cottages tucked amid greenery",
       description:
-        "Private rustic-style cottages nestled on the grounds, offering an intimate and unhurried dining setting for families and small groups.",
-      seatingNotes: "Cottage seating count can be configured in the CMS.",
-      features: ["Semi-Private Cottages", "Rustic Charm", "Unhurried Setting"],
+        "Intimate standalone dining cottages offering rustic charm, added privacy, and a unhurried boutique ambience for special family dinners and milestones.",
+      highlights: [
+        "Semi-private cottage setting",
+        "Rustic timber & warm brick character",
+        "Ideal for family celebrations",
+      ],
+      capacity: null,
+      minPartySize: null,
+      maxPartySize: null,
+      isAirConditioned: false,
+      isReservable: true,
+      isFeatured: true,
+      isActive: true,
       imageUrl: "/placeholders/cottage_dining.svg",
-      imageSlotKey: "cottage_dining",
-      isAc: false,
+      imageAlt: "Cottage Dining area placeholder at Relax, Tehatta",
+      slotKey: "cottage_dining",
       displayOrder: 4,
     },
     {
-      name: "Garden and Lawn",
-      slug: "garden-and-lawn",
-      areaType: "GARDEN_LAWN",
+      name: "Garden & Lawn",
+      slug: "garden-lawn",
+      areaType: DiningAreaType.GARDEN_LAWN,
+      shortTagline: "Open-air lawn dining under Tehatta's evening sky",
       description:
-        "Open-air manicured lawn and garden seating surrounded by greenery—suited for evening dining under the sky and seasonal family get-togethers.",
-      seatingNotes: "Outdoor lawn setup varies with season and weather.",
-      features: ["Open-Air Lawn", "Evening Lighting", "Green Surroundings"],
+        "Landscaped outdoor garden and lawn seating designed for breezy evenings, weekend family get-togethers, and open-air seasonal gatherings.",
+      highlights: [
+        "Open-air garden atmosphere",
+        "Lush landscaped lawn perimeter",
+        "Evening & celebration friendly",
+      ],
+      capacity: null,
+      minPartySize: null,
+      maxPartySize: null,
+      isAirConditioned: false,
+      isReservable: true,
+      isFeatured: true,
+      isActive: true,
       imageUrl: "/placeholders/garden_lawn.svg",
-      imageSlotKey: "garden_lawn",
-      isAc: false,
+      imageAlt: "Garden and Lawn dining placeholder at Relax, Tehatta",
+      slotKey: "garden_lawn",
       displayOrder: 5,
     },
+    {
+      name: "Bar & Social Space",
+      slug: "bar-social",
+      areaType: DiningAreaType.BAR_SOCIAL,
+      shortTagline: "A composed lounge & social space for unhurried evenings",
+      description:
+        "Relax's dedicated lounge and social space offers comfortable seating, warm lighting, and an inviting atmosphere for friends and guests to unwind in Tehatta. Specific lounge offerings and schedules are shared directly by our hospitality team.",
+      highlights: [
+        "Warm contemporary lounge seating",
+        "Social gathering ambience",
+        "Paired with Relax kitchen starters",
+      ],
+      capacity: null,
+      minPartySize: null,
+      maxPartySize: null,
+      isAirConditioned: true,
+      isReservable: false,
+      isFeatured: true,
+      isActive: true,
+      imageUrl: "/placeholders/bar_social.svg",
+      imageAlt: "Bar and Social Space lounge placeholder at Relax, Tehatta",
+      slotKey: "bar_social",
+      displayOrder: 6,
+    },
   ];
 
-  for (const area of diningAreaSeeds) {
+  for (const area of diningAreasData) {
     await prisma.diningArea.upsert({
       where: { slug: area.slug },
-      update: {
-        name: area.name,
-        areaType: area.areaType,
-        description: area.description,
-        capacity: null,
-        seatingNotes: area.seatingNotes,
-        features: area.features,
-        imageUrl: area.imageUrl,
-        imageSlotKey: area.imageSlotKey,
-        isAc: area.isAc,
-        isActive: true,
-        displayOrder: area.displayOrder,
-      },
-      create: {
-        ...area,
-        capacity: null,
-        isActive: true,
-      },
+      update: area,
+      create: area,
     });
   }
 
-  // 5. Rooms (2 honest AC room templates; NEVER fabricate room counts or prices)
-  const roomSeeds = [
+  // -------------------------------------------------------------------------
+  // 2 Rooms (R4 strict: totalUnits, pricePerNightInPaise, occupancy all null)
+  // -------------------------------------------------------------------------
+  const roomsData = [
     {
-      name: "Family AC Room",
-      slug: "family-ac-room",
+      name: "AC Family Room",
+      slug: "ac-family-room",
+      roomType: "Family AC Accommodation",
+      shortDescription:
+        "Clean, peaceful air-conditioned accommodation designed for visiting families and travellers in Tehatta.",
       description:
-        "Comfortable air-conditioned family accommodation at Relax, Tehatta, designed for restful overnight stays and peaceful weekend visits with convenient access to all dining spaces.",
-      isAc: true,
-      bedConfiguration: "Double / Family Bed Setup (Confirmed on enquiry)",
-      facilities: [
+        "Thoughtfully arranged with warm furnishings, reliable air conditioning, and direct access to Relax's dining spaces and landscaped grounds. Room tariffs and unit availability are confirmed directly by our team upon enquiry.",
+      amenities: [
         "Air Conditioning",
-        "En-suite Bathroom",
-        "Fresh Linens",
-        "On-site Dining Access",
-        "Parking Space",
+        "Attached En-Suite Bathroom",
+        "In-Room Dining Access",
+        "Housekeeping Support",
       ],
-      photos: ["/placeholders/rooms.svg"],
-      imageSlotKey: "rooms",
-      priceNote: "Tariff available on enquiry",
-      availabilityNote: "Confirmed on enquiry by Relax staff",
+      bedConfiguration: "Family bedding (details configurable in CMS)",
+      totalUnits: null,
+      maxAdults: null,
+      maxChildren: null,
+      maxOccupancy: null,
+      pricePerNightInPaise: null,
+      currency: "INR",
+      isAirConditioned: true,
+      isBookableOnline: false,
       isFeatured: true,
+      isActive: true,
+      imageUrl: "/placeholders/rooms.svg",
+      imageAlt: "AC Family Room placeholder at Relax, Tehatta",
+      slotKey: "guest_rooms",
       displayOrder: 1,
     },
     {
-      name: "Deluxe AC Family Suite",
-      slug: "deluxe-ac-family-suite",
+      name: "AC Deluxe Family Suite",
+      slug: "ac-deluxe-family-suite",
+      roomType: "Deluxe Family AC Suite",
+      shortDescription:
+        "Spacious air-conditioned stay option offering extra comfort and quietude for extended family visits.",
       description:
-        "Spacious air-conditioned accommodation suited for families seeking extra comfort and calm surroundings in Tehatta, with attentive hospitality from the Relax team.",
-      isAc: true,
-      bedConfiguration: "Spacious Family Bedding (Confirmed on enquiry)",
-      facilities: [
+        "Designed for guests seeking additional breathing room and calm hospitality in Tehatta, paired with attentive service from the Relax dining kitchen. Specific suite capacity and seasonal tariffs are shared upon enquiry.",
+      amenities: [
         "Air Conditioning",
-        "Spacious Seating Corner",
-        "En-suite Bathroom",
-        "Room Dining Support",
-        "On-site Parking",
+        "Extended Seating Area",
+        "Attached En-Suite Bathroom",
+        "Access to Garden & Dining Spaces",
       ],
-      photos: ["/placeholders/rooms.svg"],
-      imageSlotKey: "rooms",
-      priceNote: "Tariff available on enquiry",
-      availabilityNote: "Confirmed on enquiry by Relax staff",
+      bedConfiguration: "Spacious family suite setup (configurable in CMS)",
+      totalUnits: null,
+      maxAdults: null,
+      maxChildren: null,
+      maxOccupancy: null,
+      pricePerNightInPaise: null,
+      currency: "INR",
+      isAirConditioned: true,
+      isBookableOnline: false,
       isFeatured: true,
+      isActive: true,
+      imageUrl: "/placeholders/rooms.svg",
+      imageAlt: "AC Deluxe Family Suite placeholder at Relax, Tehatta",
+      slotKey: "guest_rooms",
       displayOrder: 2,
     },
   ];
 
-  for (const room of roomSeeds) {
+  for (const room of roomsData) {
     await prisma.room.upsert({
       where: { slug: room.slug },
-      update: {
-        name: room.name,
-        roomNumber: null,
-        description: room.description,
-        isAc: room.isAc,
-        bedConfiguration: room.bedConfiguration,
-        maxOccupancy: null,
-        totalUnits: null,
-        facilities: room.facilities,
-        photos: room.photos,
-        imageSlotKey: room.imageSlotKey,
-        pricePerNight: null,
-        priceNote: room.priceNote,
-        isAvailable: true,
-        availabilityNote: room.availabilityNote,
-        isFeatured: room.isFeatured,
-        displayOrder: room.displayOrder,
-      },
-      create: {
-        ...room,
-        roomNumber: null,
-        maxOccupancy: null,
-        totalUnits: null,
-        pricePerNight: null,
-        isAvailable: true,
-      },
+      update: room,
+      create: room,
     });
   }
 
-  // 6. Gallery Images (All 9 GalleryCategory values using bespoke placeholders)
-  const gallerySeeds: Array<{
-    id: string;
-    title: string;
-    altText: string;
-    caption: string;
-    category: GalleryCategory;
-    imageUrl: string;
-    imageSlotKey: string;
-    aspectRatio: string;
-    isFeatured: boolean;
-    displayOrder: number;
-  }> = [
+  // -------------------------------------------------------------------------
+  // 9 Gallery Images (All 9 GalleryCategory values, PLACEHOLDER provider)
+  // -------------------------------------------------------------------------
+  const galleryData = [
     {
-      id: "seed-gallery-food",
-      title: "Culinary Spread at Relax",
-      altText: "Prepared dishes from the Relax kitchen — placeholder visual",
-      caption: "Freshly prepared multi-cuisine dishes ready for family dining.",
-      category: "FOOD",
-      imageUrl: "/placeholders/food_categories.svg",
-      imageSlotKey: "food_categories",
+      id: "seed-gallery-exterior",
+      title: "Relax Tehatta Exterior Facade",
+      caption: "Welcoming entrance and landscaped approach at Relax, Tehatta.",
+      altText: "Exterior architectural placeholder for Relax, Tehatta",
+      category: GalleryCategory.EXTERIOR,
+      slotKey: "gallery_exterior",
+      imageUrl: "/placeholders/exterior.svg",
+      storageProvider: StorageProvider.PLACEHOLDER,
+      storageKey: null,
       aspectRatio: "4:3",
       isFeatured: true,
+      isPublished: true,
       displayOrder: 1,
-    },
-    {
-      id: "seed-gallery-biryani",
-      title: "Signature Dum Biryani",
-      altText: "Relax signature dum biryani presentation — placeholder visual",
-      caption: "Our signature slow-cooked dum biryani served warm.",
-      category: "BIRYANI",
-      imageUrl: "/placeholders/signature_biryani.svg",
-      imageSlotKey: "signature_biryani",
-      aspectRatio: "4:3",
-      isFeatured: true,
-      displayOrder: 2,
+      uploadedById: adminUser.id,
     },
     {
       id: "seed-gallery-interiors",
-      title: "Indoor Dining 3 & Interiors",
-      altText: "Warm rustic indoor dining interior at Relax — placeholder visual",
-      caption: "Inviting indoor tables with warm timber and rustic accents.",
-      category: "RESTAURANT_INTERIORS",
+      title: "Warm Rustic Interiors",
+      caption: "Earthy textures, warm timber accents, and calm indoor hospitality.",
+      altText: "Interior dining ambience placeholder for Relax, Tehatta",
+      category: GalleryCategory.INTERIORS,
+      slotKey: "gallery_interiors",
       imageUrl: "/placeholders/interiors.svg",
-      imageSlotKey: "interiors",
+      storageProvider: StorageProvider.PLACEHOLDER,
+      storageKey: null,
       aspectRatio: "4:3",
       isFeatured: true,
-      displayOrder: 3,
+      isPublished: true,
+      displayOrder: 2,
+      uploadedById: adminUser.id,
     },
     {
       id: "seed-gallery-ac-dining",
-      title: "AC Dining Halls 1 & 2",
-      altText: "Climate-controlled family AC dining hall — placeholder visual",
-      caption: "Cool, comfortable air-conditioned dining halls for all seasons.",
-      category: "AC_DINING",
+      title: "AC Dining Halls",
+      caption: "Comfortable climate-controlled dining halls for families and guests.",
+      altText: "AC dining hall placeholder for Relax, Tehatta",
+      category: GalleryCategory.AC_DINING,
+      slotKey: "gallery_ac_dining",
       imageUrl: "/placeholders/ac_dining.svg",
-      imageSlotKey: "ac_dining",
+      storageProvider: StorageProvider.PLACEHOLDER,
+      storageKey: null,
       aspectRatio: "4:3",
       isFeatured: true,
-      displayOrder: 4,
+      isPublished: true,
+      displayOrder: 3,
+      uploadedById: adminUser.id,
     },
     {
-      id: "seed-gallery-cottage-seating",
-      title: "Cottage Seating",
-      altText: "Semi-private cottage dining seating at Relax — placeholder visual",
-      caption: "Intimate cottage seating crafted for unhurried family meals.",
-      category: "COTTAGE_SEATING",
+      id: "seed-gallery-cottage-dining",
+      title: "Cottage Dining Retreats",
+      caption: "Private cottage tables designed for intimate family meals.",
+      altText: "Cottage dining area placeholder for Relax, Tehatta",
+      category: GalleryCategory.COTTAGE_DINING,
+      slotKey: "gallery_cottage_dining",
       imageUrl: "/placeholders/cottage_dining.svg",
-      imageSlotKey: "cottage_dining",
+      storageProvider: StorageProvider.PLACEHOLDER,
+      storageKey: null,
       aspectRatio: "4:3",
       isFeatured: true,
+      isPublished: true,
+      displayOrder: 4,
+      uploadedById: adminUser.id,
+    },
+    {
+      id: "seed-gallery-garden-lawn",
+      title: "Garden & Open Lawn",
+      caption: "Lush open-air lawn and garden seating for pleasant evenings.",
+      altText: "Garden and lawn seating placeholder for Relax, Tehatta",
+      category: GalleryCategory.GARDEN_LAWN,
+      slotKey: "gallery_garden_lawn",
+      imageUrl: "/placeholders/garden_lawn.svg",
+      storageProvider: StorageProvider.PLACEHOLDER,
+      storageKey: null,
+      aspectRatio: "4:3",
+      isFeatured: true,
+      isPublished: true,
       displayOrder: 5,
+      uploadedById: adminUser.id,
     },
     {
-      id: "seed-gallery-garden",
-      title: "Garden Corners",
-      altText: "Landscaped garden pathways at Relax — placeholder visual",
-      caption: "Verdant garden corners surrounding the outdoor seating zones.",
-      category: "GARDEN",
-      imageUrl: "/placeholders/garden_lawn.svg",
-      imageSlotKey: "garden_lawn",
-      aspectRatio: "16:10",
-      isFeatured: false,
+      id: "seed-gallery-signature-dishes",
+      title: "Signature Biryani & Kitchen Craft",
+      caption: "Slow-cooked signature biryani and freshly plated multi-cuisine dishes.",
+      altText: "Signature dishes placeholder for Relax, Tehatta",
+      category: GalleryCategory.SIGNATURE_DISHES,
+      slotKey: "gallery_signature_dishes",
+      imageUrl: "/placeholders/signature_biryani.svg",
+      storageProvider: StorageProvider.PLACEHOLDER,
+      storageKey: null,
+      aspectRatio: "4:3",
+      isFeatured: true,
+      isPublished: true,
       displayOrder: 6,
+      uploadedById: adminUser.id,
     },
     {
-      id: "seed-gallery-lawn",
-      title: "Open-Air Lawn",
-      altText: "Evening open-air lawn dining space — placeholder visual",
-      caption: "Spacious green lawn prepared for relaxed evening dining.",
-      category: "LAWN",
-      imageUrl: "/placeholders/garden_lawn.svg",
-      imageSlotKey: "garden_lawn",
-      aspectRatio: "16:10",
-      isFeatured: true,
-      displayOrder: 7,
-    },
-    {
-      id: "seed-gallery-rooms",
-      title: "Family AC Accommodation",
-      altText: "Family AC room accommodation at Relax — placeholder visual",
-      caption: "Calm, restful air-conditioned family stay options in Tehatta.",
-      category: "ROOMS",
+      id: "seed-gallery-guest-rooms",
+      title: "Family AC Guest Rooms",
+      caption: "Peaceful air-conditioned family accommodation in Tehatta.",
+      altText: "Family AC guest room placeholder for Relax, Tehatta",
+      category: GalleryCategory.GUEST_ROOMS,
+      slotKey: "gallery_guest_rooms",
       imageUrl: "/placeholders/rooms.svg",
-      imageSlotKey: "rooms",
+      storageProvider: StorageProvider.PLACEHOLDER,
+      storageKey: null,
       aspectRatio: "4:3",
-      isFeatured: true,
-      displayOrder: 8,
+      isFeatured: false,
+      isPublished: true,
+      displayOrder: 7,
+      uploadedById: adminUser.id,
     },
     {
-      id: "seed-gallery-exterior",
-      title: "Relax Property Exterior",
-      altText: "Exterior welcome view of Relax in Tehatta — placeholder visual",
-      caption: "Welcoming entrance to Relax in Tehatta, Nadia, West Bengal.",
-      category: "EXTERIOR",
-      imageUrl: "/placeholders/exterior.svg",
-      imageSlotKey: "exterior",
+      id: "seed-gallery-bar-social",
+      title: "Bar & Social Space",
+      caption: "Relaxed lounge seating and social gathering ambience.",
+      altText: "Bar and social space placeholder for Relax, Tehatta",
+      category: GalleryCategory.BAR_SOCIAL,
+      slotKey: "gallery_bar_social",
+      imageUrl: "/placeholders/bar_social.svg",
+      storageProvider: StorageProvider.PLACEHOLDER,
+      storageKey: null,
       aspectRatio: "4:3",
-      isFeatured: true,
+      isFeatured: false,
+      isPublished: true,
+      displayOrder: 8,
+      uploadedById: adminUser.id,
+    },
+    {
+      id: "seed-gallery-events-ambience",
+      title: "Evening Gatherings & Ambience",
+      caption: "Warm dusk lighting across Relax's dining and lawn spaces.",
+      altText: "Events and evening ambience placeholder for Relax, Tehatta",
+      category: GalleryCategory.EVENTS_AMBIENCE,
+      slotKey: "gallery_events_ambience",
+      imageUrl: "/placeholders/gallery.svg",
+      storageProvider: StorageProvider.PLACEHOLDER,
+      storageKey: null,
+      aspectRatio: "4:3",
+      isFeatured: false,
+      isPublished: true,
       displayOrder: 9,
+      uploadedById: adminUser.id,
     },
   ];
 
-  for (const img of gallerySeeds) {
+  for (const img of galleryData) {
     await prisma.galleryImage.upsert({
       where: { id: img.id },
-      update: {
-        title: img.title,
-        altText: img.altText,
-        caption: img.caption,
-        category: img.category,
-        imageUrl: img.imageUrl,
-        imageSlotKey: img.imageSlotKey,
-        aspectRatio: img.aspectRatio,
-        isFeatured: img.isFeatured,
-        isActive: true,
-        displayOrder: img.displayOrder,
-        uploadedByAdminId: adminUser.id,
-      },
-      create: {
-        ...img,
-        isActive: true,
-        uploadedByAdminId: adminUser.id,
-      },
+      update: img,
+      create: img,
     });
   }
 
-  // 7. Business Information (Honest R5 defaults — zero fabricated phone/hours/emails)
+  // -------------------------------------------------------------------------
+  // BusinessInformation (R4 strict: no fabricated phone/email/hours/alcohol)
+  // -------------------------------------------------------------------------
   await prisma.businessInformation.upsert({
-    where: { id: "primary" },
+    where: { singletonKey: "default" },
     update: {
-      name: "Relax",
-      tagline: "Dining, Cottages, Garden & Family Stays in Tehatta",
-      storySummary:
-        "Relax brings together slow-cooked culinary traditions, five distinct dining spaces—from climate-controlled AC halls to private cottages and an open lawn—and comfortable family AC accommodation in Tehatta, Nadia, West Bengal.",
-      addressLine: "Tehatta, Nadia, West Bengal (Exact landmark editable in CMS)",
-      locality: "Tehatta",
-      district: "Nadia",
-      state: "West Bengal",
-      country: "India",
-      googleMapsUrl: "https://maps.google.com/?q=Tehatta,Nadia,West+Bengal",
-      hasBarSpace: true,
-      barNote:
-        "An inviting evening lounge and social dining space at Relax, Tehatta. Offerings and timings can be configured in the CMS.",
-    },
-    create: {
-      id: "primary",
-      name: "Relax",
-      tagline: "Dining, Cottages, Garden & Family Stays in Tehatta",
-      storySummary:
-        "Relax brings together slow-cooked culinary traditions, five distinct dining spaces—from climate-controlled AC halls to private cottages and an open lawn—and comfortable family AC accommodation in Tehatta, Nadia, West Bengal.",
-      addressLine: "Tehatta, Nadia, West Bengal (Exact landmark editable in CMS)",
+      businessName: "Relax",
+      tagline: "Modern Rustic Hospitality in the Heart of Tehatta",
+      shortIntro:
+        "A welcoming multi-space destination in Tehatta, West Bengal bringing together multi-cuisine family dining, signature biryani, tranquil cottage and garden seating, a calm lounge & social space, and comfortable AC family accommodation.",
+      aboutStory:
+        "Rooted in Tehatta, Nadia, Relax was conceived as a grounded, unhurried sanctuary where families, travellers, and neighbours can gather over thoughtfully prepared food and rest in clean air-conditioned comfort. From climate-controlled dining halls and private rustic cottages to our open-air garden lawn and lounge social space, every corner is designed for warmth and genuine Bengali hospitality.",
+      addressLine: null,
       locality: "Tehatta",
       district: "Nadia",
       state: "West Bengal",
       country: "India",
       postalCode: null,
-      phonePrimary: null,
-      phoneSecondary: null,
+      primaryPhone: null,
+      secondaryPhone: null,
       whatsappNumber: null,
-      emailPublic: null,
-      openingHoursSummary: null,
-      openingHoursJson: undefined,
-      googleMapsUrl: "https://maps.google.com/?q=Tehatta,Nadia,West+Bengal",
+      publicEmail: null,
+      googleMapsUrl: null,
       googleMapsEmbedUrl: null,
-      hasBarSpace: true,
-      barNote:
-        "An inviting evening lounge and social dining space at Relax, Tehatta. Offerings and timings can be configured in the CMS.",
-    },
-  });
-
-  // 8. Social Links (Only Google Maps — ZERO fabricated Instagram/Facebook handles)
-  await prisma.socialLink.upsert({
-    where: { id: "seed-social-google-maps" },
-    update: {
-      platform: "GOOGLE_MAPS",
-      label: "Find Relax in Tehatta on Google Maps",
-      url: "https://maps.google.com/?q=Tehatta,Nadia,West+Bengal",
-      isActive: true,
-      displayOrder: 1,
+      latitude: null,
+      longitude: null,
+      openingHours: [],
+      barSocialSummary:
+        "Relax's Bar & Social Space is a calm, contemporary lounge setting crafted for evening conversations, relaxed gatherings, and unhurried hospitality in Tehatta.",
+      barSocialDisclaimer:
+        "Detailed lounge offerings, timings, and seasonal hosting details are updated directly by the Relax hospitality team in the CMS.",
+      checkInTime: null,
+      checkOutTime: null,
+      updatedById: adminUser.id,
     },
     create: {
-      id: "seed-social-google-maps",
-      platform: "GOOGLE_MAPS",
-      label: "Find Relax in Tehatta on Google Maps",
-      url: "https://maps.google.com/?q=Tehatta,Nadia,West+Bengal",
-      isActive: true,
-      displayOrder: 1,
+      singletonKey: "default",
+      businessName: "Relax",
+      tagline: "Modern Rustic Hospitality in the Heart of Tehatta",
+      shortIntro:
+        "A welcoming multi-space destination in Tehatta, West Bengal bringing together multi-cuisine family dining, signature biryani, tranquil cottage and garden seating, a calm lounge & social space, and comfortable AC family accommodation.",
+      aboutStory:
+        "Rooted in Tehatta, Nadia, Relax was conceived as a grounded, unhurried sanctuary where families, travellers, and neighbours can gather over thoughtfully prepared food and rest in clean air-conditioned comfort. From climate-controlled dining halls and private rustic cottages to our open-air garden lawn and lounge social space, every corner is designed for warmth and genuine Bengali hospitality.",
+      addressLine: null,
+      locality: "Tehatta",
+      district: "Nadia",
+      state: "West Bengal",
+      country: "India",
+      postalCode: null,
+      primaryPhone: null,
+      secondaryPhone: null,
+      whatsappNumber: null,
+      publicEmail: null,
+      googleMapsUrl: null,
+      googleMapsEmbedUrl: null,
+      latitude: null,
+      longitude: null,
+      openingHours: [],
+      barSocialSummary:
+        "Relax's Bar & Social Space is a calm, contemporary lounge setting crafted for evening conversations, relaxed gatherings, and unhurried hospitality in Tehatta.",
+      barSocialDisclaimer:
+        "Detailed lounge offerings, timings, and seasonal hosting details are updated directly by the Relax hospitality team in the CMS.",
+      checkInTime: null,
+      checkOutTime: null,
+      updatedById: adminUser.id,
     },
   });
 
-  // 9. Website Settings (images.slots, homepage.sections, bar_social.content, seo.defaults)
-  const websiteSettingSeeds = [
+  // -------------------------------------------------------------------------
+  // SocialLink stubs (url: null, isActive: false per R4)
+  // -------------------------------------------------------------------------
+  const socialLinksData = [
     {
-      key: "images.slots",
-      category: "media",
-      description: "Centralized 11 aspect-ratio-controlled image slots for Relax",
-      valueJson: getDefaultImageSlotsSetting(),
-      isPublic: true,
+      id: "seed-social-instagram",
+      platform: SocialPlatform.INSTAGRAM,
+      label: "Instagram",
+      url: null,
+      handle: null,
+      isActive: false,
+      displayOrder: 1,
     },
     {
-      key: "homepage.sections",
-      category: "content",
-      description: "Editable homepage editorial copy and section headings",
-      valueJson: {
-        heroTitle: "Unhurried Hospitality in the Heart of Tehatta",
-        heroSubtitle:
-          "Signature dum biryani, five thoughtful dining settings, an evening social lounge, and calm family AC stays under one roof.",
-        biryaniSpotlightTitle: "Slow-Cooked Dum Biryani, Crafted Daily",
-        biryaniSpotlightSubtitle:
-          "Fragrant aged basmati, balanced spices, and patient dum cooking form the heart of our kitchen.",
-        diningSectionTitle: "Five Ways to Dine at Relax",
-        diningSectionSubtitle:
-          "Choose climate-controlled AC dining halls, airy indoor seating, private rustic cottages, or the open garden lawn.",
-        roomsSectionTitle: "Family AC Accommodation",
-        roomsSectionSubtitle:
-          "Restful air-conditioned rooms in Tehatta with enquiry-based booking confirmed directly by our staff.",
-      },
-      isPublic: true,
+      id: "seed-social-facebook",
+      platform: SocialPlatform.FACEBOOK,
+      label: "Facebook",
+      url: null,
+      handle: null,
+      isActive: false,
+      displayOrder: 2,
     },
     {
-      key: "bar_social.content",
-      category: "content",
-      description: "Editable copy for the Bar & Social Space page",
-      valueJson: {
-        headline: "An Inviting Evening Lounge & Social Dining Space",
-        description:
-          "Designed for unhurried conversation, comfortable seating, and warm evening lighting—our social dining lounge complements the restaurant and garden spaces at Relax.",
-        highlights: [
-          "Comfortable lounge and table seating",
-          "Warm, relaxed evening atmosphere",
-          "Full access to our kitchen and tandoor menu",
-        ],
-        timingsNote: "Evening lounge timings and offerings can be updated by Relax staff in the CMS.",
-      },
-      isPublic: true,
+      id: "seed-social-whatsapp",
+      platform: SocialPlatform.WHATSAPP,
+      label: "WhatsApp",
+      url: null,
+      handle: null,
+      isActive: false,
+      displayOrder: 3,
     },
     {
-      key: "seo.defaults",
-      category: "seo",
-      description: "Default SEO metadata for public pages",
-      valueJson: {
-        siteName: "Relax — Restaurant, Dining, Bar & Family Stays in Tehatta",
-        defaultDescription:
-          "Discover Relax in Tehatta, Nadia, West Bengal: signature dum biryani, AC & cottage dining, garden lawn, evening social lounge, and family AC rooms.",
-      },
-      isPublic: true,
+      id: "seed-social-google-maps",
+      platform: SocialPlatform.GOOGLE_MAPS,
+      label: "Google Maps",
+      url: null,
+      handle: null,
+      isActive: false,
+      displayOrder: 4,
     },
   ];
 
-  for (const setting of websiteSettingSeeds) {
-    await prisma.websiteSetting.upsert({
-      where: { key: setting.key },
-      update: {
-        category: setting.category,
-        valueJson: setting.valueJson,
-        description: setting.description,
-        isPublic: setting.isPublic,
-        updatedByAdminId: adminUser.id,
-      },
-      create: {
-        key: setting.key,
-        category: setting.category,
-        valueJson: setting.valueJson,
-        description: setting.description,
-        isPublic: setting.isPublic,
-        updatedByAdminId: adminUser.id,
-      },
+  for (const link of socialLinksData) {
+    await prisma.socialLink.upsert({
+      where: { id: link.id },
+      update: link,
+      create: link,
     });
   }
 
-  // Note: Zero Testimonials and zero Promotions seeded per R5 authenticity rules.
-  console.log("[seed] Completed successfully.");
+  // -------------------------------------------------------------------------
+  // WebsiteSettings (Public CMS + Admin-Only Operational/Ordering Flags)
+  // -------------------------------------------------------------------------
+  const settingsData = [
+    {
+      key: "hero_content",
+      category: SettingCategory.HERO,
+      description: "Homepage hero headline, subheadline, and primary call-to-action labels.",
+      isPublic: true,
+      adminOnly: false,
+      updatedById: adminUser.id,
+      value: {
+        eyebrow: "Tehatta, Nadia • West Bengal",
+        headline: "Warm Rustic Dining, Open Lawns & Peaceful Family Stays",
+        subheadline:
+          "Welcome to Relax—where signature dum biryani, five distinct dining atmospheres, a calm social lounge, and air-conditioned family rooms come together in Tehatta.",
+        primaryCtaLabel: "Explore Menu",
+        primaryCtaHref: "/menu",
+        secondaryCtaLabel: "Enquire for Tables & Rooms",
+        secondaryCtaHref: "/rooms",
+      },
+    },
+    {
+      key: "homepage_sections",
+      category: SettingCategory.HOMEPAGE,
+      description: "Editorial headings and visibility controls for homepage sections.",
+      isPublic: true,
+      adminOnly: false,
+      updatedById: adminUser.id,
+      value: {
+        biryaniSpotlightTitle: "Signature Dum Biryani",
+        biryaniSpotlightSubtitle:
+          "Slow-sealed in aromatic saffron and whole spices—crafted daily as the heart of the Relax kitchen.",
+        diningSectionTitle: "Five Ways to Gather & Dine",
+        diningSectionSubtitle:
+          "From cool AC dining halls and private rustic cottages to our open-air garden lawn.",
+        roomsSectionTitle: "Family AC Accommodation",
+        roomsSectionSubtitle:
+          "Clean, restful air-conditioned rooms in Tehatta for visiting families and travellers.",
+        showPromotionsStrip: true,
+        showReviewsSection: true,
+      },
+    },
+    {
+      key: "bar_social_config",
+      category: SettingCategory.BAR_SOCIAL,
+      description: "CMS copy for the Bar & Social Space section (no fabricated beverage/alcohol claims).",
+      isPublic: true,
+      adminOnly: false,
+      updatedById: adminUser.id,
+      value: {
+        headline: "Bar & Social Space",
+        subheading: "An unhurried lounge atmosphere in Tehatta",
+        overview:
+          "Designed for relaxed evening conversations and social get-togethers, our lounge area blends warm rustic textures with comfortable seating alongside kitchen starters.",
+        highlights: [
+          "Comfortable indoor lounge seating",
+          "Warm evening lighting and composed ambience",
+          "Hospitality details and timings managed directly by our team",
+        ],
+        note: "Lounge offerings and hosting hours are confirmed directly at the property or updated here by management.",
+      },
+    },
+    {
+      key: "image_slots",
+      category: SettingCategory.IMAGE_SLOTS,
+      description: "Centralized CMS image slot overrides for placeholders and uploaded photography.",
+      isPublic: true,
+      adminOnly: false,
+      updatedById: adminUser.id,
+      value: {
+        hero: { url: "/placeholders/hero.svg", alt: "Relax hospitality sanctuary in Tehatta" },
+        exterior: { url: "/placeholders/exterior.svg", alt: "Relax exterior grounds in Tehatta" },
+        interiors: { url: "/placeholders/interiors.svg", alt: "Relax warm interior dining spaces" },
+        ac_dining_1: { url: "/placeholders/ac_dining.svg", alt: "AC Dining 1 at Relax" },
+        ac_dining_2: { url: "/placeholders/ac_dining.svg", alt: "AC Dining 2 at Relax" },
+        indoor_dining_3: { url: "/placeholders/interiors.svg", alt: "Indoor Dining 3 at Relax" },
+        cottage_dining: { url: "/placeholders/cottage_dining.svg", alt: "Cottage Dining at Relax" },
+        garden_lawn: { url: "/placeholders/garden_lawn.svg", alt: "Garden and Lawn dining at Relax" },
+        signature_biryani: { url: "/placeholders/signature_biryani.svg", alt: "Relax Signature Biryani" },
+        guest_rooms: { url: "/placeholders/rooms.svg", alt: "Family AC guest rooms at Relax" },
+        bar_social: { url: "/placeholders/bar_social.svg", alt: "Bar and Social Space at Relax" },
+      },
+    },
+    {
+      key: "seo_global",
+      category: SettingCategory.SEO,
+      description: "Global SEO defaults (Admin-only editable).",
+      isPublic: true,
+      adminOnly: true,
+      updatedById: adminUser.id,
+      value: {
+        siteTitle: "Relax | Restaurant, Dining Spaces & Family AC Stays in Tehatta",
+        titleTemplate: "%s | Relax, Tehatta",
+        defaultDescription:
+          "Relax in Tehatta, Nadia, West Bengal offers multi-cuisine dining, signature biryani, AC & cottage dining, garden lawn gatherings, lounge space, and family AC accommodation.",
+      },
+    },
+    {
+      key: "ordering_config",
+      category: SettingCategory.ORDERING,
+      description: "Future online ordering and payment hooks (disabled by default; Admin-only).",
+      isPublic: false,
+      adminOnly: true,
+      updatedById: adminUser.id,
+      value: {
+        onlineOrderingEnabled: false,
+        onlinePaymentsEnabled: false,
+        currency: "INR",
+      },
+    },
+    {
+      key: "operational_flags",
+      category: SettingCategory.OPERATIONS,
+      description: "Operational enquiry workflow guardrails (Admin-only).",
+      isPublic: false,
+      adminOnly: true,
+      updatedById: adminUser.id,
+      value: {
+        enquiriesRequireManualConfirmation: true,
+        allowOnlineTableConfirmation: false,
+        allowOnlineRoomConfirmation: false,
+      },
+    },
+  ];
+
+  for (const setting of settingsData) {
+    await prisma.websiteSettings.upsert({
+      where: { key: setting.key },
+      update: setting,
+      create: setting,
+    });
+  }
+
+  console.log(
+    "Seed completed idempotently: 2 admin/staff users, 7 categories, 15 menu items (null prices), 6 dining areas (null capacities), 2 rooms (null units/tariffs), 9 gallery images, 0 testimonials, 0 promotions."
+  );
 }
 
 main()
-  .catch((error) => {
-    console.error("[seed] Failed:", error);
+  .catch((err) => {
+    console.error("Seed failed:", err);
     process.exitCode = 1;
   })
   .finally(async () => {

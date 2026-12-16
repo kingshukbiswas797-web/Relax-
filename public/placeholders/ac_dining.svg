@@ -1,38 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" fill="none" role="img" aria-labelledby="ac-title ac-desc">
-  <title id="ac-title">AC Dining 1 &amp; 2 — Placeholder Illustration</title>
-  <desc id="ac-desc">Cool climate-controlled family AC dining hall with arched panels, dressed tables, and serene lighting.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 900" role="img" aria-label="AC Dining Hall placeholder">
   <rect width="1200" height="900" fill="#F5EFE6" />
-  <rect x="70" y="70" width="1060" height="760" fill="#FAF6F0" stroke="#4A3728" stroke-width="3" />
-
-  <!-- Subtle cool architectural ceiling & AC louver motif -->
-  <rect x="70" y="70" width="1060" height="64" fill="#E6DDD0" />
-  <rect x="440" y="90" width="320" height="26" rx="13" fill="#FAF6F0" stroke="#7B8B6F" stroke-width="2" />
-  <line x1="470" y1="103" x2="730" y2="103" stroke="#7B8B6F" stroke-width="2" stroke-dasharray="12 8" />
-
-  <!-- Glass-paned wall niches -->
-  <rect x="160" y="210" width="240" height="330" rx="120" fill="#E9EFE7" stroke="#7B8B6F" stroke-width="2.5" />
-  <rect x="480" y="210" width="240" height="330" rx="120" fill="#E9EFE7" stroke="#7B8B6F" stroke-width="2.5" />
-  <rect x="800" y="210" width="240" height="330" rx="120" fill="#E9EFE7" stroke="#7B8B6F" stroke-width="2.5" />
-
-  <!-- Soft sconces -->
-  <circle cx="280" cy="280" r="22" fill="#D4B483" fill-opacity="0.7" />
-  <circle cx="600" cy="280" r="22" fill="#D4B483" fill-opacity="0.7" />
-  <circle cx="920" cy="280" r="22" fill="#D4B483" fill-opacity="0.7" />
-
-  <!-- Floor -->
-  <rect x="70" y="610" width="1060" height="220" fill="#EFE8DD" />
-
-  <!-- Central family dining table with cream runner -->
-  <g stroke="#4A3728" stroke-width="2.5">
-    <rect x="350" y="545" width="500" height="30" rx="6" fill="#4A3728" />
-    <rect x="410" y="537" width="380" height="14" rx="3" fill="#A44A3F" />
-    <line x1="410" y1="575" x2="410" y2="735" />
-    <line x1="790" y1="575" x2="790" y2="735" />
-
-    <!-- Chairs -->
-    <rect x="280" y="505" width="52" height="230" rx="8" fill="#FAF6F0" />
-    <rect x="868" y="505" width="52" height="230" rx="8" fill="#FAF6F0" />
-    <rect x="470" y="485" width="90" height="52" rx="6" fill="#7B8B6F" />
-    <rect x="640" y="485" width="90" height="52" rx="6" fill="#7B8B6F" />
-  </g>
+  <rect x="40" y="40" width="1120" height="820" fill="none" stroke="#4A3728" stroke-opacity="0.22" stroke-width="2" />
+  <rect x="240" y="260" width="720" height="340" rx="16" fill="#7B8B6F" fill-opacity="0.12" stroke="#4A3728" stroke-width="2.5" />
+  <circle cx="420" cy="430" r="65" fill="#F5EFE6" stroke="#4A3728" stroke-width="2" />
+  <circle cx="780" cy="430" r="65" fill="#F5EFE6" stroke="#4A3728" stroke-width="2" />
+  <line x1="560" y1="310" x2="640" y2="310" stroke="#A44A3F" stroke-width="4" />
+  <text x="600" y="720" text-anchor="middle" font-family="Georgia, serif" font-size="38" fill="#4A3728" letter-spacing="3">AC DINING HALLS</text>
+  <text x="600" y="764" text-anchor="middle" font-family="sans-serif" font-size="18" fill="#2A2A2A" fill-opacity="0.7">CLIMATE-CONTROLLED FAMILY DINING</text>
 </svg>

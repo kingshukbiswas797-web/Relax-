@@ -1,656 +1,500 @@
 "use client";
 
 import * as React from "react";
-import {
-  Flame,
-  RotateCcw,
-  Search,
-  Sparkles,
-  UtensilsCrossed,
-  X,
-} from "lucide-react";
+import type { DietaryType } from "@prisma/client";
+import { Flame, Search, Sparkles, X } from "lucide-react";
+import { DIETARY_LABELS, formatPaiseToInr } from "@/components/forms/form-utils";
+import type {
+  MenuPageData,
+  PublicMenuItem,
+} from "@/components/sections/public-types";
 import {
   Badge,
   Button,
   Card,
   CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
   EmptyState,
   ErrorState,
   Input,
-  MenuRowSkeleton,
+  LoadingState,
   Pagination,
   SlotImage,
-  type BadgeVariant,
 } from "@/components/ui";
-import {
-  isValidImageSlotKey,
-  type ImageSlotKey,
-  type ResolvedImageSlot,
-} from "@/lib/image-slots";
-import {
-  formatMenuPrice,
-  type DietaryTypeValue,
-  type HomepageSectionsCopy,
-  type PublicMenuCategory,
-  type PublicMenuItem,
-} from "./public-types";
 
 export interface MenuCatalogClientProps {
-  initialCategories: PublicMenuCategory[];
-  initialItems: PublicMenuItem[];
-  initialMeta: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
+  initialData: MenuPageData;
   initialCategorySlug?: string;
-  imageSlots: Record<ImageSlotKey, ResolvedImageSlot>;
-  homepageSections: HomepageSectionsCopy;
+  initialDietaryType?: DietaryType | "ALL";
+  initialSearch?: string;
 }
 
-type DietaryFilter = "ALL" | DietaryTypeValue;
-
-const DIETARY_OPTIONS: Array<{ value: DietaryFilter; label: string }> = [
-  { value: "ALL", label: "All Dietary" },
-  { value: "VEG", label: "Vegetarian" },
+const DIETARY_FILTERS: Array<{ value: DietaryType | "ALL"; label: string }> = [
+  { value: "ALL", label: "All Diets" },
+  { value: "VEG", label: "Veg" },
   { value: "NON_VEG", label: "Non-Veg" },
+  { value: "EGG", label: "Egg" },
   { value: "VEGAN", label: "Vegan" },
-  { value: "EGG", label: "Contains Egg" },
 ];
 
-const DIETARY_BADGE: Record<
-  DietaryTypeValue,
-  { label: string; variant: BadgeVariant }
-> = {
-  VEG: { label: "Vegetarian", variant: "veg" },
-  NON_VEG: { label: "Non-Veg", variant: "nonVeg" },
-  VEGAN: { label: "Vegan", variant: "vegan" },
-  EGG: { label: "Contains Egg", variant: "egg" },
-};
+function normalizeApiMenuItem(raw: Record<string, unknown>): PublicMenuItem {
+  const cat =
+    raw.category && typeof raw.category === "object"
+      ? (raw.category as Record<string, unknown>)
+      : {};
+
+  return {
+    id: String(raw.id ?? ""),
+    categoryId: String(raw.categoryId ?? ""),
+    categoryName:
+      typeof raw.categoryName === "string"
+        ? raw.categoryName
+        : typeof cat.name === "string"
+        ? cat.name
+        : "Menu",
+    categorySlug:
+      typeof raw.categorySlug === "string"
+        ? raw.categorySlug
+        : typeof cat.slug === "string"
+        ? cat.slug
+        : "indian",
+    name: String(raw.name ?? ""),
+    slug: String(raw.slug ?? ""),
+    description: typeof raw.description === "string" ? raw.description : null,
+    priceInPaise:
+      typeof raw.priceInPaise === "number" ? raw.priceInPaise : null,
+    currency: typeof raw.currency === "string" ? raw.currency : "INR",
+    priceDisplayLabel:
+      typeof raw.priceDisplayLabel === "string" ? raw.priceDisplayLabel : null,
+    dietaryType: (raw.dietaryType as DietaryType) ?? "VEG",
+    specialTags: Array.isArray(raw.specialTags)
+      ? raw.specialTags.filter((t): t is string => typeof t === "string")
+      : [],
+    spiceLevel: typeof raw.spiceLevel === "number" ? raw.spiceLevel : null,
+    isFeatured: Boolean(raw.isFeatured),
+    isRecommended: Boolean(raw.isRecommended),
+    imageUrl: typeof raw.imageUrl === "string" ? raw.imageUrl : null,
+    imageAlt: typeof raw.imageAlt === "string" ? raw.imageAlt : null,
+    slotKey: typeof raw.slotKey === "string" ? raw.slotKey : null,
+    displayOrder: typeof raw.displayOrder === "number" ? raw.displayOrder : 0,
+  };
+}
 
 export function MenuCatalogClient({
-  initialCategories,
-  initialItems,
-  initialMeta,
+  initialData,
   initialCategorySlug = "",
-  imageSlots,
-  homepageSections,
+  initialDietaryType = "ALL",
+  initialSearch = "",
 }: MenuCatalogClientProps) {
-  const [categories, setCategories] =
-    React.useState<PublicMenuCategory[]>(initialCategories);
-  const [items, setItems] = React.useState<PublicMenuItem[]>(initialItems);
-  const [meta, setMeta] = React.useState(initialMeta);
+  const [categorySlug, setCategorySlug] = React.useState(initialCategorySlug);
+  const [dietaryType, setDietaryType] = React.useState<DietaryType | "ALL">(
+    initialDietaryType
+  );
+  const [searchInput, setSearchInput] = React.useState(initialSearch);
+  const [appliedSearch, setAppliedSearch] = React.useState(initialSearch);
 
-  const [selectedCategory, setSelectedCategory] =
-    React.useState<string>(initialCategorySlug);
-  const [selectedDietary, setSelectedDietary] =
-    React.useState<DietaryFilter>("ALL");
-  const [searchInput, setSearchInput] = React.useState<string>("");
-  const [debouncedSearch, setDebouncedSearch] = React.useState<string>("");
-  const [page, setPage] = React.useState<number>(initialMeta.page || 1);
+  const [items, setItems] = React.useState<PublicMenuItem[]>(initialData.items);
+  const [page, setPage] = React.useState(initialData.page);
+  const [totalPages, setTotalPages] = React.useState(initialData.totalPages);
+  const [total, setTotal] = React.useState(initialData.total);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
 
-  const [isLoading, setIsLoading] = React.useState<boolean>(false);
-  const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
-
-  const abortRef = React.useRef<AbortController | null>(null);
-  const searchTimerRef = React.useRef<number | null>(null);
-  const resultsTopRef = React.useRef<HTMLDivElement>(null);
-
-  const fetchCategories = React.useCallback(async () => {
-    try {
-      const res = await fetch("/api/categories", { cache: "no-store" });
-      if (!res.ok) return;
-      const json = (await res.json()) as {
-        ok?: boolean;
-        data?: PublicMenuCategory[];
-      };
-      if (json.ok && Array.isArray(json.data)) {
-        setCategories(json.data);
-      }
-    } catch {
-      // Keep existing categories if network momentarily fails
-    }
-  }, []);
-
-  React.useEffect(() => {
-    if (initialCategories.length > 0) return;
-
-    let cancelled = false;
-    async function hydrateCategories() {
-      try {
-        const res = await fetch("/api/categories", { cache: "no-store" });
-        if (!res.ok || cancelled) return;
-        const json = (await res.json()) as {
-          ok?: boolean;
-          data?: PublicMenuCategory[];
-        };
-        if (!cancelled && json.ok && Array.isArray(json.data)) {
-          setCategories(json.data);
-        }
-      } catch {
-        // Ignore transient hydration errors
-      }
-    }
-
-    void hydrateCategories();
-    return () => {
-      cancelled = true;
-    };
-  }, [initialCategories.length]);
-
-  React.useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-      if (searchTimerRef.current !== null) {
-        window.clearTimeout(searchTimerRef.current);
-      }
-    };
-  }, []);
-
-  const runMenuQuery = React.useCallback(
-    async (next: {
+  const fetchMenu = React.useCallback(
+    async (opts: {
       category: string;
-      dietary: DietaryFilter;
+      diet: DietaryType | "ALL";
       search: string;
-      page: number;
+      targetPage: number;
     }) => {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      setIsLoading(true);
-      setErrorMessage(null);
-
+      setLoading(true);
+      setError(null);
       try {
-        const params = new URLSearchParams();
-        params.set("page", String(next.page));
-        params.set("limit", "12");
-        if (next.category) {
-          params.set("category", next.category);
-        }
-        if (next.dietary !== "ALL") {
-          params.set("dietary", next.dietary);
-        }
-        if (next.search) {
-          params.set("search", next.search);
-        }
-
-        const res = await fetch(`/api/menu?${params.toString()}`, {
-          signal: controller.signal,
-          cache: "no-store",
+        const params = new URLSearchParams({
+          page: String(opts.targetPage),
+          pageSize: String(initialData.pageSize),
         });
+        if (opts.category) params.set("category", opts.category);
+        if (opts.diet !== "ALL") params.set("dietaryType", opts.diet);
+        if (opts.search.trim()) params.set("search", opts.search.trim());
 
-        const json = (await res.json()) as {
-          ok?: boolean;
-          data?: PublicMenuItem[];
-          meta?: {
-            page: number;
-            limit: number;
-            total: number;
-            totalPages: number;
-          };
-          error?: { message?: string };
-        };
-
-        if (!res.ok || !json.ok || !Array.isArray(json.data)) {
-          throw new Error(
-            json.error?.message || "Unable to load menu items right now."
+        const res = await fetch(`/api/menu?${params.toString()}`);
+        const payload = await res.json().catch(() => null);
+        if (!res.ok || !payload?.success || !Array.isArray(payload.data)) {
+          setError(
+            payload?.error?.message || "Unable to load menu items right now."
           );
-        }
-
-        setItems(json.data);
-        setMeta(
-          json.meta ?? {
-            page: next.page,
-            limit: 12,
-            total: json.data.length,
-            totalPages: 1,
-          }
-        );
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") {
           return;
         }
-        setErrorMessage(
-          err instanceof Error
-            ? err.message
-            : "Unable to load menu items right now."
+
+        const nextItems = (payload.data as Array<Record<string, unknown>>).map(
+          normalizeApiMenuItem
         );
+        setItems(nextItems);
+        setPage(payload.meta?.page ?? opts.targetPage);
+        setTotalPages(payload.meta?.totalPages ?? 1);
+        setTotal(payload.meta?.total ?? nextItems.length);
+      } catch {
+        setError("Network error while loading the menu catalog.");
       } finally {
-        if (!controller.signal.aborted) {
-          setIsLoading(false);
-        }
+        setLoading(false);
       }
     },
-    []
+    [initialData.pageSize]
   );
 
-  const handleCategoryChange = (slug: string) => {
-    setSelectedCategory(slug);
-    setPage(1);
-    void runMenuQuery({
-      category: slug,
-      dietary: selectedDietary,
-      search: debouncedSearch,
-      page: 1,
+  function handleCategoryChange(nextCategory: string) {
+    setCategorySlug(nextCategory);
+    void fetchMenu({
+      category: nextCategory,
+      diet: dietaryType,
+      search: appliedSearch,
+      targetPage: 1,
     });
-  };
+  }
 
-  const handleDietaryChange = (dietary: DietaryFilter) => {
-    setSelectedDietary(dietary);
-    setPage(1);
-    void runMenuQuery({
-      category: selectedCategory,
-      dietary,
-      search: debouncedSearch,
-      page: 1,
+  function handleDietaryChange(nextDiet: DietaryType | "ALL") {
+    setDietaryType(nextDiet);
+    void fetchMenu({
+      category: categorySlug,
+      diet: nextDiet,
+      search: appliedSearch,
+      targetPage: 1,
     });
-  };
+  }
 
-  const handleSearchChange = (value: string) => {
-    setSearchInput(value);
-    if (searchTimerRef.current !== null) {
-      window.clearTimeout(searchTimerRef.current);
-    }
+  function handleSearchSubmit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const cleaned = searchInput.trim();
+    setAppliedSearch(cleaned);
+    void fetchMenu({
+      category: categorySlug,
+      diet: dietaryType,
+      search: cleaned,
+      targetPage: 1,
+    });
+  }
 
-    const normalized = value.trim();
-    searchTimerRef.current = window.setTimeout(() => {
-      setDebouncedSearch(normalized);
-      setPage(1);
-      void runMenuQuery({
-        category: selectedCategory,
-        dietary: selectedDietary,
-        search: normalized,
-        page: 1,
-      });
-    }, 300);
-  };
-
-  const handleClearSearch = () => {
-    if (searchTimerRef.current !== null) {
-      window.clearTimeout(searchTimerRef.current);
-    }
+  function handleResetFilters() {
+    setCategorySlug("");
+    setDietaryType("ALL");
     setSearchInput("");
-    setDebouncedSearch("");
-    setPage(1);
-    void runMenuQuery({
-      category: selectedCategory,
-      dietary: selectedDietary,
-      search: "",
-      page: 1,
-    });
-  };
-
-  const handleResetFilters = () => {
-    if (searchTimerRef.current !== null) {
-      window.clearTimeout(searchTimerRef.current);
-    }
-    setSelectedCategory("");
-    setSelectedDietary("ALL");
-    setSearchInput("");
-    setDebouncedSearch("");
-    setPage(1);
-    void runMenuQuery({
+    setAppliedSearch("");
+    void fetchMenu({
       category: "",
-      dietary: "ALL",
+      diet: "ALL",
       search: "",
-      page: 1,
+      targetPage: 1,
     });
-  };
+  }
 
-  const handleRetry = () => {
-    if (categories.length === 0) {
-      void fetchCategories();
-    }
-    void runMenuQuery({
-      category: selectedCategory,
-      dietary: selectedDietary,
-      search: debouncedSearch,
-      page,
-    });
-  };
+  const activeCategoryObj = React.useMemo(
+    () => initialData.categories.find((c) => c.slug === categorySlug) ?? null,
+    [initialData.categories, categorySlug]
+  );
 
-  const handlePageChange = (nextPage: number) => {
-    setPage(nextPage);
-    resultsTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    void runMenuQuery({
-      category: selectedCategory,
-      dietary: selectedDietary,
-      search: debouncedSearch,
-      page: nextPage,
-    });
-  };
-
-  const activeCategoryObj = categories.find((c) => c.slug === selectedCategory);
-  const hasActiveFilters =
-    Boolean(selectedCategory) ||
-    selectedDietary !== "ALL" ||
-    Boolean(debouncedSearch);
-
-  const biryaniSlot = imageSlots.signature_biryani;
+  const showRecommendedStrip =
+    !categorySlug &&
+    dietaryType === "ALL" &&
+    !appliedSearch &&
+    page === 1 &&
+    initialData.recommendedItems.length > 0;
 
   return (
-    <div className="mx-auto max-w-7xl space-y-12 px-4 py-10 sm:px-6 lg:px-8 lg:py-14">
-      {/* Signature Biryani Spotlight Banner */}
-      <section
-        aria-labelledby="menu-biryani-spotlight"
-        className="overflow-hidden rounded-xl border border-[#D5C8B6] bg-[#FAF6F0] shadow-[0_8px_28px_rgba(74,55,40,0.06)]"
-      >
-        <div className="grid items-center gap-6 lg:grid-cols-12">
-          <div className="lg:col-span-5">
-            <SlotImage
-              slotKey="signature_biryani"
-              src={biryaniSlot.imageUrl}
-              alt={biryaniSlot.altText}
-              aspectRatio="4:3"
-              priority
-            />
-          </div>
-          <div className="space-y-4 p-6 sm:p-8 lg:col-span-7">
-            <div className="inline-flex items-center gap-2 text-sm font-medium text-[#A44A3F]">
-              <Flame className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Signature Kitchen Highlight</span>
-            </div>
-            <h2
-              id="menu-biryani-spotlight"
-              className="font-serif text-2xl font-semibold text-[#4A3728] sm:text-3xl"
-            >
-              {homepageSections.biryaniSpotlightTitle}
-            </h2>
-            <p className="max-w-2xl text-sm leading-relaxed text-[#5C534B] sm:text-base">
-              {homepageSections.biryaniSpotlightSubtitle}
-            </p>
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <Button
-                variant={selectedCategory === "biryani" ? "secondary" : "primary"}
-                size="md"
-                onClick={() => handleCategoryChange("biryani")}
-              >
-                {selectedCategory === "biryani"
-                  ? "Showing Biryani Dishes"
-                  : "Filter to Biryani"}
-              </Button>
-              <Button
-                variant="outline"
-                size="md"
-                onClick={() => handleCategoryChange("special-recommendations")}
-              >
-                View Special Recommendations
-              </Button>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Filters & Category Tabs */}
-      <section
-        ref={resultsTopRef}
-        aria-labelledby="menu-browse-heading"
-        className="space-y-6"
-      >
-        <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-          <div>
-            <h2
-              id="menu-browse-heading"
-              className="font-serif text-2xl font-semibold text-[#4A3728] sm:text-3xl"
-            >
-              {activeCategoryObj ? activeCategoryObj.name : "Complete Kitchen Menu"}
-            </h2>
-            <p className="mt-1 text-sm text-[#5C534B]">
-              {activeCategoryObj?.description ||
-                "Filter by category, dietary preference, or dish name."}
-            </p>
-          </div>
-
-          <div className="w-full md:w-80">
-            <div className="relative">
-              <Input
-                label="Search dishes"
-                type="search"
-                placeholder="Search biryani, tandoor, paneer..."
-                value={searchInput}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                className="pl-10 pr-9"
-              />
-              <Search
-                className="pointer-events-none absolute left-3.5 bottom-3.5 h-4 w-4 text-[#5C534B]"
-                aria-hidden="true"
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  onClick={handleClearSearch}
-                  aria-label="Clear search"
-                  className="absolute right-2.5 bottom-2.5 inline-flex h-7 w-7 items-center justify-center rounded text-[#5C534B] hover:bg-[#E6DDD0] hover:text-[#4A3728] cursor-pointer"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Category Filter Tabs */}
+    <div className="space-y-10">
+      {/* Category Tabs + Search + Dietary Filters */}
+      <div className="space-y-5 rounded-2xl border border-[#4A3728]/15 bg-[#FAF6F0] p-5 sm:p-6">
         <div
-          role="group"
+          role="tablist"
           aria-label="Menu categories"
           className="flex flex-wrap gap-2"
         >
           <button
             type="button"
-            aria-pressed={selectedCategory === ""}
+            role="tab"
+            aria-selected={categorySlug === ""}
             onClick={() => handleCategoryChange("")}
             className={[
-              "inline-flex min-h-[44px] items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition-colors cursor-pointer",
-              selectedCategory === ""
-                ? "border-[#4A3728] bg-[#4A3728] text-[#FAF6F0]"
-                : "border-[#D5C8B6] bg-[#FAF6F0] text-[#4A3728] hover:border-[#4A3728]",
+              "inline-flex min-h-[44px] items-center rounded-full border px-4 py-2 text-sm font-medium transition-colors",
+              categorySlug === ""
+                ? "border-[#4A3728] bg-[#4A3728] text-[#F5EFE6]"
+                : "border-[#4A3728]/25 bg-[#F5EFE6] text-[#4A3728] hover:bg-[#4A3728]/8",
             ].join(" ")}
           >
-            <span>All Categories</span>
+            All Categories
           </button>
 
-          {categories.map((cat) => {
-            const isActive = selectedCategory === cat.slug;
+          {initialData.categories.map((cat) => {
+            const isActive = categorySlug === cat.slug;
             return (
               <button
                 key={cat.id}
                 type="button"
-                aria-pressed={isActive}
+                role="tab"
+                aria-selected={isActive}
                 onClick={() => handleCategoryChange(cat.slug)}
                 className={[
-                  "inline-flex min-h-[44px] items-center gap-2 rounded-md border px-4 py-2 text-sm font-medium transition-colors cursor-pointer",
+                  "inline-flex min-h-[44px] items-center gap-1.5 rounded-full border px-4 py-2 text-sm font-medium transition-colors",
                   isActive
-                    ? "border-[#4A3728] bg-[#4A3728] text-[#FAF6F0]"
-                    : "border-[#D5C8B6] bg-[#FAF6F0] text-[#4A3728] hover:border-[#4A3728]",
+                    ? "border-[#4A3728] bg-[#4A3728] text-[#F5EFE6]"
+                    : "border-[#4A3728]/25 bg-[#F5EFE6] text-[#4A3728] hover:bg-[#4A3728]/8",
                 ].join(" ")}
               >
                 <span>{cat.name}</span>
-                <span
-                  className={[
-                    "rounded-full px-2 py-0.5 text-xs",
-                    isActive
-                      ? "bg-[#FAF6F0]/20 text-[#FAF6F0]"
-                      : "bg-[#E6DDD0] text-[#5C534B]",
-                  ].join(" ")}
-                >
-                  {cat.itemCount}
-                </span>
+                {cat.itemCount > 0 ? (
+                  <span className="text-xs opacity-75">({cat.itemCount})</span>
+                ) : null}
               </button>
             );
           })}
         </div>
 
-        {/* Dietary Filter Pills + Result Count */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-y border-[#E6DDD0] py-4">
-          <div
-            role="group"
-            aria-label="Dietary preference"
-            className="flex flex-wrap items-center gap-2"
-          >
-            {DIETARY_OPTIONS.map((opt) => {
-              const isSelected = selectedDietary === opt.value;
+        <div className="flex flex-col gap-4 border-t border-[#4A3728]/10 pt-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Dietary filter">
+            {DIETARY_FILTERS.map((df) => {
+              const selected = dietaryType === df.value;
               return (
                 <button
-                  key={opt.value}
+                  key={df.value}
                   type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => handleDietaryChange(opt.value)}
+                  aria-pressed={selected}
+                  onClick={() => handleDietaryChange(df.value)}
                   className={[
-                    "inline-flex min-h-[40px] items-center rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer",
-                    isSelected
-                      ? "border-[#A44A3F] bg-[#A44A3F] text-[#FAF6F0]"
-                      : "border-[#D5C8B6] bg-[#FAF6F0] text-[#4A3728] hover:border-[#4A3728]",
+                    "inline-flex min-h-[40px] items-center rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-colors",
+                    selected
+                      ? "border-[#7B8B6F] bg-[#7B8B6F]/25 text-[#2A2A2A]"
+                      : "border-[#4A3728]/20 bg-[#F5EFE6] text-[#4A3728] hover:bg-[#4A3728]/8",
                   ].join(" ")}
                 >
-                  {opt.label}
+                  {df.label}
                 </button>
               );
             })}
           </div>
 
-          <div className="flex items-center gap-3 text-sm text-[#5C534B]">
-            <span aria-live="polite">
-              {isLoading
-                ? "Updating menu..."
-                : `${meta.total} ${meta.total === 1 ? "dish" : "dishes"} shown`}
-            </span>
-            {hasActiveFilters && (
-              <button
+          <form
+            onSubmit={handleSearchSubmit}
+            className="flex w-full gap-2 lg:max-w-md"
+          >
+            <div className="relative flex-1">
+              <Input
+                aria-label="Search menu dishes"
+                placeholder="Search biryani, tandoor, paneer..."
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+              />
+            </div>
+            <Button type="submit" variant="secondary" leftIcon={<Search className="h-4 w-4" aria-hidden="true" />}>
+              Search
+            </Button>
+            {(categorySlug || dietaryType !== "ALL" || appliedSearch) ? (
+              <Button
                 type="button"
+                variant="outline"
                 onClick={handleResetFilters}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md px-2.5 text-xs font-medium text-[#A44A3F] hover:bg-[#F8EAE8] cursor-pointer"
+                aria-label="Reset menu filters"
               >
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Reset</span>
-              </button>
-            )}
-          </div>
+                <X className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            ) : null}
+          </form>
         </div>
 
-        {/* Catalog Results Area */}
-        {errorMessage ? (
+        {activeCategoryObj?.description ? (
+          <p className="border-t border-[#4A3728]/10 pt-3 text-sm leading-relaxed text-[#2A2A2A]/80">
+            <strong className="font-semibold text-[#4A3728]">
+              {activeCategoryObj.name}:
+            </strong>{" "}
+            {activeCategoryObj.description}
+          </p>
+        ) : null}
+      </div>
+
+      {/* Special Recommendations Prominence Strip */}
+      {showRecommendedStrip ? (
+        <section className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-[#A44A3F]" aria-hidden="true" />
+            <h2 className="font-serif text-2xl font-semibold text-[#4A3728] sm:text-3xl">
+              Chef&apos;s Special Recommendations
+            </h2>
+          </div>
+
+          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {initialData.recommendedItems.map((item) => {
+              const dietary = DIETARY_LABELS[item.dietaryType];
+              const priceLabel =
+                item.priceDisplayLabel ||
+                formatPaiseToInr(
+                  item.priceInPaise,
+                  "Price available on request"
+                );
+              return (
+                <Card
+                  key={`rec-${item.id}`}
+                  tone="oat"
+                  className="flex flex-col justify-between border-[#A44A3F]/25"
+                >
+                  <CardContent className="space-y-2.5 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge variant={dietary.badgeVariant}>
+                        {dietary.label}
+                      </Badge>
+                      <Badge variant="rust">Recommended</Badge>
+                    </div>
+                    <h3 className="font-serif text-xl font-semibold text-[#4A3728]">
+                      {item.name}
+                    </h3>
+                    <p className="text-xs font-medium text-[#2A2A2A]/70">
+                      {item.categoryName}
+                    </p>
+                    <p className="text-xs font-semibold text-[#4A3728]">
+                      {priceLabel}
+                    </p>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Main Dish Grid */}
+      <section className="space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[#2A2A2A]/75">
+          <p>
+            Showing {items.length} of {total} available dish
+            {total === 1 ? "" : "es"}
+            {activeCategoryObj ? ` in ${activeCategoryObj.name}` : ""}
+            {appliedSearch ? ` matching "${appliedSearch}"` : ""}.
+          </p>
+          <p className="text-xs text-[#2A2A2A]/65">
+            Prices are updated directly by the Relax kitchen team.
+          </p>
+        </div>
+
+        {loading ? (
+          <LoadingState count={6} label="Loading menu dishes" />
+        ) : error ? (
           <ErrorState
-            title="Could not load menu items"
-            description={errorMessage}
-            action={
-              <Button variant="primary" size="sm" onClick={handleRetry}>
-                Retry
-              </Button>
+            title="Unable to load menu"
+            description={error}
+            onRetry={() =>
+              void fetchMenu({
+                category: categorySlug,
+                diet: dietaryType,
+                search: appliedSearch,
+                targetPage: page,
+              })
             }
           />
-        ) : isLoading ? (
-          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {Array.from({ length: 6 }, (_, idx) => (
-              <MenuRowSkeleton key={idx} />
-            ))}
-          </div>
         ) : items.length === 0 ? (
           <EmptyState
-            title="No matching dishes found"
-            description={
-              hasActiveFilters
-                ? "Try clearing your search or switching to another category or dietary filter."
-                : "Menu items will appear here once published in the Relax CMS."
-            }
-            icon={<UtensilsCrossed className="h-5 w-5" aria-hidden="true" />}
-            action={
-              hasActiveFilters ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleResetFilters}
-                >
-                  Clear All Filters
-                </Button>
-              ) : undefined
-            }
+            title="No dishes match your filter"
+            description="Try clearing your search or choosing a different cuisine category or dietary filter."
+            actionLabel="Reset Menu Filters"
+            onAction={handleResetFilters}
           />
         ) : (
-          <>
-            <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-              {items.map((item) => {
-                const dietary = DIETARY_BADGE[item.dietaryType];
-                const slotKey: ImageSlotKey =
-                  item.imageSlotKey && isValidImageSlotKey(item.imageSlotKey)
-                    ? item.imageSlotKey
-                    : item.category.slug === "biryani"
-                      ? "signature_biryani"
-                      : "food_categories";
-                const slot = imageSlots[slotKey];
-                const dishImageSrc =
-                  item.imageUrl && item.imageUrl.trim()
-                    ? item.imageUrl.trim()
-                    : slot.imageUrl;
-
-                return (
-                  <Card
-                    key={item.id}
-                    className="flex flex-col justify-between overflow-hidden"
-                  >
-                    <div>
-                      <SlotImage
-                        slotKey={slotKey}
-                        src={dishImageSrc}
-                        alt={`${item.name} — ${item.category.name}`}
-                        aspectRatio="4:3"
-                      />
-                      <CardHeader className="pb-3">
-                        <div className="mb-2 flex flex-wrap items-center gap-2">
-                          <Badge variant={dietary.variant}>
-                            {dietary.label}
-                          </Badge>
-                          <Badge variant="outline">{item.category.name}</Badge>
-                          {item.isSpecialRecommendation && (
-                            <Badge variant="rust">
-                              <Sparkles className="h-3 w-3" aria-hidden="true" />
-                              <span>Special</span>
-                            </Badge>
-                          )}
-                        </div>
-                        <CardTitle>{item.name}</CardTitle>
-                      </CardHeader>
-                      <CardContent className="space-y-3">
-                        <CardDescription>{item.description}</CardDescription>
-                        {(item.spiceLevel || item.tags.length > 0) && (
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {item.spiceLevel && (
-                              <span className="rounded bg-[#E8EDE4] px-2 py-0.5 text-xs font-medium text-[#4B5941]">
-                                Spice: {item.spiceLevel}
-                              </span>
-                            )}
-                            {item.tags.slice(0, 3).map((tag) => (
-                              <span
-                                key={tag}
-                                className="rounded bg-[#E6DDD0]/70 px-2 py-0.5 text-xs text-[#4A3728]"
-                              >
-                                {tag}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </CardContent>
-                    </div>
-                    <div className="border-t border-[#E6DDD0] bg-[#F5EFE6]/60 px-6 py-3.5 text-sm font-semibold text-[#4A3728]">
-                      {formatMenuPrice(item.price, item.priceNote, item.currency)}
-                    </div>
-                  </Card>
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+            {items.map((item) => {
+              const dietary = DIETARY_LABELS[item.dietaryType];
+              const priceLabel =
+                item.priceDisplayLabel ||
+                formatPaiseToInr(
+                  item.priceInPaise,
+                  "Price available on request"
                 );
-              })}
-            </div>
+              const fallbackSlot =
+                item.categorySlug === "biryani"
+                  ? "signature_biryani"
+                  : `category_${item.categorySlug}`;
 
-            <Pagination
-              currentPage={meta.page}
-              totalPages={meta.totalPages}
-              onPageChange={handlePageChange}
-              className="pt-4"
-            />
-          </>
+              return (
+                <Card
+                  key={item.id}
+                  tone="warm"
+                  className="flex flex-col overflow-hidden"
+                >
+                  <SlotImage
+                    slotKey={item.slotKey || fallbackSlot}
+                    overrides={initialData.imageSlotOverrides}
+                    src={item.imageUrl}
+                    alt={item.imageAlt || item.name}
+                    aspectRatio="4:3"
+                    roundedClassName="rounded-none"
+                  />
+                  <CardContent className="flex flex-1 flex-col justify-between gap-4 p-5">
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant={dietary.badgeVariant}>
+                          {dietary.label}
+                        </Badge>
+                        <Badge variant="oat">{item.categoryName}</Badge>
+                        {item.isFeatured ? (
+                          <Badge variant="rust">Signature</Badge>
+                        ) : null}
+                        {item.isRecommended ? (
+                          <Badge variant="sage">Chef&apos;s Pick</Badge>
+                        ) : null}
+                      </div>
+
+                      <h3 className="font-serif text-2xl font-semibold text-[#4A3728]">
+                        {item.name}
+                      </h3>
+
+                      {item.description ? (
+                        <p className="text-sm leading-relaxed text-[#2A2A2A]/80">
+                          {item.description}
+                        </p>
+                      ) : null}
+
+                      {item.specialTags.length > 0 ? (
+                        <div className="flex flex-wrap gap-1.5 pt-1">
+                          {item.specialTags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-md bg-[#EDE4D7] px-2 py-0.5 text-[11px] font-medium text-[#4A3728]"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#4A3728]/10 pt-3">
+                      <span className="text-sm font-semibold text-[#4A3728]">
+                        {priceLabel}
+                      </span>
+                      {item.spiceLevel !== null && item.spiceLevel > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-xs text-[#2A2A2A]/75">
+                          <Flame
+                            className="h-3.5 w-3.5 text-[#A44A3F]"
+                            aria-hidden="true"
+                          />
+                          Spice {item.spiceLevel}/5
+                        </span>
+                      ) : null}
+                    </div>
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
         )}
+
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          onPageChange={(nextPage) =>
+            void fetchMenu({
+              category: categorySlug,
+              diet: dietaryType,
+              search: appliedSearch,
+              targetPage: nextPage,
+            })
+          }
+        />
       </section>
     </div>
   );

@@ -1,53 +1,118 @@
-import { AppError, apiOk, handleApiError } from "@/lib/api-response";
-import { requireAdminSession } from "@/lib/auth";
+import { NextRequest } from "next/server";
+import { AppError, handleRouteError, notFound, ok } from "@/lib/api-response";
+import { getOptionalRequestAdmin, requireAuth } from "@/lib/auth";
 import {
-  checkRoomDateAvailability,
-  formatUtcDateOnly,
-  parseStrictDateOnly,
+  checkRoomAvailabilityRange,
+  formatDateOnlyUTC,
+  getTodayIST,
+  parseDateOnlyUTC,
 } from "@/lib/booking-engine";
 import { prisma } from "@/lib/db";
-import {
-  roomAvailabilityCheckQuerySchema,
-  roomAvailabilityPutSchema,
-} from "@/lib/validators";
+import { upsertRoomAvailabilitySchema } from "@/lib/validators";
 
 export const dynamic = "force-dynamic";
 
+type RouteContext = {
+  params: Promise<{ id: string }>;
+};
+
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const MAX_AVAILABILITY_RANGE_DAYS = 60;
 
-export async function GET(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+function addDaysIso(isoDate: string, days: number): string {
+  const start = parseDateOnlyUTC(isoDate).getTime();
+  return new Date(start + days * MS_PER_DAY).toISOString().slice(0, 10);
+}
+
+function enumerateInclusiveDates(startIso: string, endIso: string): string[] {
+  const startMs = parseDateOnlyUTC(startIso).getTime();
+  const endMs = parseDateOnlyUTC(endIso).getTime();
+  if (endMs < startMs) {
+    throw new AppError(
+      400,
+      "INVALID_DATE",
+      "endDate must be on or after startDate."
+    );
+  }
+  const dayCount = Math.round((endMs - startMs) / MS_PER_DAY) + 1;
+  if (dayCount > 90) {
+    throw new AppError(
+      400,
+      "VALIDATION_ERROR",
+      "Availability updates are limited to 90 days per request."
+    );
+  }
+
+  const dates: string[] = [];
+  for (let ms = startMs; ms <= endMs; ms += MS_PER_DAY) {
+    dates.push(new Date(ms).toISOString().slice(0, 10));
+  }
+  return dates;
+}
+
+export async function GET(req: NextRequest, context: RouteContext) {
   try {
-    const { id } = await params;
-    const { searchParams } = new URL(req.url);
+    const { id } = await context.params;
+    const admin = await getOptionalRequestAdmin(req);
 
-    const query = roomAvailabilityCheckQuerySchema.parse({
-      checkIn: searchParams.get("checkIn") ?? "",
-      checkOut: searchParams.get("checkOut") ?? "",
+    const room = await prisma.room.findFirst({
+      where: {
+        OR: [{ id }, { slug: id }],
+      },
+      select: {
+        id: true,
+        isActive: true,
+      },
     });
 
-    const result = await checkRoomDateAvailability({
-      roomId: id,
-      checkInDateStr: query.checkIn,
-      checkOutDateStr: query.checkOut,
-    });
+    if (!room || (!room.isActive && !admin)) {
+      return notFound("Room category was not found");
+    }
 
-    return apiOk(result);
-  } catch (err) {
-    return handleApiError(err);
+    const sp = req.nextUrl.searchParams;
+    const rawCheckIn = sp.get("checkIn")?.trim() || undefined;
+    const rawCheckOut = sp.get("checkOut")?.trim() || undefined;
+
+    if ((rawCheckIn && !rawCheckOut) || (!rawCheckIn && rawCheckOut)) {
+      throw new AppError(
+        400,
+        "INVALID_DATE",
+        "Both checkIn and checkOut query parameters are required."
+      );
+    }
+
+    const checkIn = rawCheckIn ?? getTodayIST();
+    const checkOut = rawCheckOut ?? addDaysIso(checkIn, 14);
+
+    const result = await checkRoomAvailabilityRange(room.id, checkIn, checkOut);
+
+    if (!admin) {
+      return ok({
+        roomId: result.roomId,
+        checkIn: result.checkIn,
+        checkOut: result.checkOut,
+        nights: result.nights,
+        status: result.status,
+        minAvailableUnits: result.minAvailableUnits,
+        unavailableDates: result.unavailableDates,
+        dailyRows: result.dailyRows.map((row) => ({
+          date: row.date,
+          status: row.status,
+          availableUnits: row.availableUnits,
+          overridePriceInPaise: row.overridePriceInPaise,
+        })),
+      });
+    }
+
+    return ok(result);
+  } catch (error) {
+    return handleRouteError(error, "GET /api/rooms/[id]/availability");
   }
 }
 
-export async function PUT(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export async function PUT(req: Request, context: RouteContext) {
   try {
-    const session = await requireAdminSession(req, ["ADMIN", "STAFF"]);
-    const { id } = await params;
+    await requireAuth(req);
+    const { id } = await context.params;
 
     const room = await prisma.room.findUnique({
       where: { id },
@@ -55,99 +120,69 @@ export async function PUT(
     });
 
     if (!room) {
-      throw new AppError("NOT_FOUND", "Room not found", 404);
+      return notFound("Room category was not found");
     }
 
-    let rawBody: unknown;
-    try {
-      rawBody = await req.json();
-    } catch {
-      throw new AppError("INVALID_JSON", "Request body must be valid JSON", 400);
-    }
+    const body = await req.json();
+    const parsed = upsertRoomAvailabilitySchema.parse(body);
 
-    const parsed = roomAvailabilityPutSchema.parse(rawBody);
+    const entries =
+      "entries" in parsed
+        ? parsed.entries.map((entry) => ({
+            date: parseDateOnlyUTC(entry.date),
+            status: entry.status,
+            availableUnits: entry.availableUnits ?? null,
+            overridePriceInPaise: entry.overridePriceInPaise ?? null,
+            notes: entry.notes ?? null,
+          }))
+        : enumerateInclusiveDates(parsed.startDate, parsed.endDate).map((dateIso) => ({
+            date: parseDateOnlyUTC(dateIso),
+            status: parsed.status,
+            availableUnits: parsed.availableUnits ?? null,
+            overridePriceInPaise: parsed.overridePriceInPaise ?? null,
+            notes: parsed.notes ?? null,
+          }));
 
-    const targetDateMap = new Map<string, Date>();
-
-    if (parsed.dates && parsed.dates.length > 0) {
-      for (const dateStr of parsed.dates) {
-        const dt = parseStrictDateOnly(dateStr, "dates");
-        targetDateMap.set(formatUtcDateOnly(dt), dt);
-      }
-    }
-
-    if (parsed.startDate && parsed.endDate) {
-      const start = parseStrictDateOnly(parsed.startDate, "startDate");
-      const end = parseStrictDateOnly(parsed.endDate, "endDate");
-
-      if (end < start) {
-        throw new AppError(
-          "INVALID_DATE_RANGE",
-          "endDate must be on or after startDate",
-          400
-        );
-      }
-
-      const daySpan = Math.round((end.getTime() - start.getTime()) / MS_PER_DAY) + 1;
-      if (daySpan > MAX_AVAILABILITY_RANGE_DAYS) {
-        throw new AppError(
-          "INVALID_DATE_RANGE",
-          `Availability range cannot exceed ${MAX_AVAILABILITY_RANGE_DAYS} days per update`,
-          400
-        );
-      }
-
-      for (let i = 0; i < daySpan; i += 1) {
-        const dt = new Date(start.getTime() + i * MS_PER_DAY);
-        targetDateMap.set(formatUtcDateOnly(dt), dt);
-      }
-    }
-
-    const dates = Array.from(targetDateMap.values());
-    if (dates.length === 0) {
-      throw new AppError("VALIDATION_ERROR", "At least one valid date is required", 400);
-    }
-
-    const updated = await prisma.$transaction(
-      dates.map((date) =>
+    const upsertedRows = await prisma.$transaction(
+      entries.map((entry) =>
         prisma.roomAvailability.upsert({
           where: {
             roomId_date: {
-              roomId: id,
-              date,
+              roomId: room.id,
+              date: entry.date,
             },
           },
           update: {
-            status: parsed.status,
-            unitsAvailable: parsed.unitsAvailable ?? null,
-            notes: parsed.notes ?? null,
-            updatedByAdminId: session.id,
+            status: entry.status,
+            availableUnits: entry.availableUnits,
+            overridePriceInPaise: entry.overridePriceInPaise,
+            notes: entry.notes,
           },
           create: {
-            roomId: id,
-            date,
-            status: parsed.status,
-            unitsAvailable: parsed.unitsAvailable ?? null,
-            notes: parsed.notes ?? null,
-            updatedByAdminId: session.id,
+            roomId: room.id,
+            date: entry.date,
+            status: entry.status,
+            availableUnits: entry.availableUnits,
+            overridePriceInPaise: entry.overridePriceInPaise,
+            notes: entry.notes,
           },
         })
       )
     );
 
-    const formatted = updated.map((row) => ({
-      id: row.id,
-      roomId: row.roomId,
-      date: formatUtcDateOnly(row.date),
-      status: row.status,
-      unitsAvailable: row.unitsAvailable,
-      notes: row.notes,
-      updatedByAdminId: row.updatedByAdminId,
-      updatedAt: row.updatedAt,
-    }));
-
-    return apiOk(formatted);
-  } catch (err) {
-    return handleApiError(err);
+    return ok({
+      roomId: room.id,
+      updatedCount: upsertedRows.length,
+      rows: upsertedRows.map((row) => ({
+        id: row.id,
+        date: formatDateOnlyUTC(row.date),
+        status: row.status,
+        availableUnits: row.availableUnits,
+        overridePriceInPaise: row.overridePriceInPaise,
+        notes: row.notes,
+      })),
+    });
+  } catch (error) {
+    return handleRouteError(error, "PUT /api/rooms/[id]/availability");
   }
 }
