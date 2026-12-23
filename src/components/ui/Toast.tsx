@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { usePathname } from "next/navigation";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
+import { isAdminRoute } from "@/components/layout/MobileBottomNav";
 
 export type ToastTone = "success" | "error" | "info";
 
@@ -20,6 +22,8 @@ interface ToastContextValue {
 const ToastContext = React.createContext<ToastContextValue | null>(null);
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname() || "/";
+  const isAdmin = isAdminRoute(pathname);
   const [toasts, setToasts] = React.useState<ToastItem[]>([]);
 
   const dismissToast = React.useCallback((id: string) => {
@@ -43,7 +47,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       <div
         aria-live="polite"
         aria-atomic="true"
-        className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5"
+        className={[
+          "pointer-events-none fixed right-[max(1rem,env(safe-area-inset-right))] bottom-4 z-50 flex w-[calc(100vw-2rem)] max-w-sm flex-col gap-2.5",
+          isAdmin ? "" : "max-md:bottom-[calc(5.75rem+env(safe-area-inset-bottom))]",
+        ]
+          .filter(Boolean)
+          .join(" ")}
       >
         {toasts.map((item) => {
           const toneClasses =

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Clock, ExternalLink, Mail, MapPin, Phone } from "lucide-react";
+import { FooterShell } from "@/components/layout/FooterShell";
 import type {
   PublicBusinessInfo,
   PublicSocialLink,
@@ -31,7 +32,7 @@ export function Footer({ businessInfo, socialLinks }: FooterProps) {
   );
 
   return (
-    <footer className="border-t border-[#4A3728]/20 bg-[#4A3728] text-[#F5EFE6]">
+    <FooterShell>
       <div className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8 lg:py-16">
         <div className="grid gap-10 md:grid-cols-2 lg:grid-cols-4">
           <div className="space-y-4">
@@ -214,6 +215,6 @@ export function Footer({ businessInfo, socialLinks }: FooterProps) {
           </a>
         </div>
       </div>
-    </footer>
+    </FooterShell>
   );
 }

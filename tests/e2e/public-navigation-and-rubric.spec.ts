@@ -317,4 +317,118 @@ test.describe("Public Pages Navigation, Responsive Rubric & R4 Authenticity", ()
       }
     }
   });
+
+  test("mobile bottom navigation bar behaves cleanly across 320px, 375px, 767px, 768px, 1440px, overlays, footer, and admin", async ({
+    page,
+  }) => {
+    const bottomNav = page.locator('nav[aria-label="Mobile quick navigation"]');
+
+    // Visible on smartphone viewports (320px, 375px, 767px) with zero horizontal overflow
+    for (const width of [320, 375, 767]) {
+      await page.setViewportSize({ width, height: 812 });
+      await page.goto("/", { waitUntil: "networkidle" });
+      await expect(bottomNav).toBeVisible();
+
+      const overflow = await page.evaluate(() => ({
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth: window.innerWidth,
+      }));
+      expect(
+        overflow.scrollWidth,
+        `Horizontal overflow at ${width}px`
+      ).toBeLessThanOrEqual(overflow.innerWidth);
+
+      const links = bottomNav.locator("a");
+      await expect(links).toHaveCount(5);
+      await expect(links.nth(0)).toHaveAttribute("aria-current", "page");
+    }
+
+    // Hidden on tablet (768px) and desktop (1440px)
+    for (const width of [768, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(bottomNav).toBeHidden();
+    }
+
+    // Navigation, active state updates, footer clickability, keyboard focus hide/restore, and overlay z-index at 375px
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto("/", { waitUntil: "networkidle" });
+
+    await bottomNav.getByRole("link", { name: "Menu" }).click();
+    await page.waitForURL("**/menu");
+    await expect(
+      bottomNav.getByRole("link", { name: "Menu" })
+    ).toHaveAttribute("aria-current", "page");
+    await expect(
+      bottomNav.getByRole("link", { name: "Home" })
+    ).not.toHaveAttribute("aria-current", "page");
+
+    // Last footer link ("Staff Portal") must be scrollable into view and not covered by the bottom bar
+    const staffPortalLink = page.locator("footer").getByRole("link", { name: "Staff Portal" });
+    await staffPortalLink.scrollIntoViewIfNeeded();
+    await expect(staffPortalLink).toBeVisible();
+    const linkBox = await staffPortalLink.boundingBox();
+    const navBox = await bottomNav.boundingBox();
+    expect(linkBox).toBeTruthy();
+    expect(navBox).toBeTruthy();
+    if (linkBox && navBox) {
+      expect(linkBox.y + linkBox.height).toBeLessThanOrEqual(navBox.y);
+    }
+
+    // Hamburger drawer overlay sits above the bottom bar
+    await page.getByRole("button", { name: "Open navigation menu" }).click();
+    const drawerDialog = page.getByRole("dialog", { name: "Mobile navigation" });
+    await expect(drawerDialog).toBeVisible();
+    const zCheck = await page.evaluate(() => {
+      const navEl = document.querySelector('nav[aria-label="Mobile quick navigation"]');
+      const drawerEl = document.querySelector('[role="dialog"][aria-label="Mobile navigation"]');
+      return {
+        navZ: navEl ? Number(getComputedStyle(navEl).zIndex) : 0,
+        drawerZ: drawerEl ? Number(getComputedStyle(drawerEl).zIndex) : 0,
+      };
+    });
+    expect(zCheck.drawerZ).toBeGreaterThan(zCheck.navZ);
+    await drawerDialog.getByRole("button", { name: "Close navigation menu" }).click();
+    await expect(drawerDialog).toBeHidden();
+
+    // Gallery lightbox overlay sits above the bottom bar
+    await bottomNav.getByRole("link", { name: "Gallery" }).click();
+    await page.waitForURL("**/gallery");
+    await expect(
+      bottomNav.getByRole("link", { name: "Gallery" })
+    ).toHaveAttribute("aria-current", "page");
+    const firstGalleryButton = page.locator("main button").filter({ has: page.locator("img") }).first();
+    if (await firstGalleryButton.count()) {
+      await firstGalleryButton.click();
+      const lightbox = page.locator('[role="dialog"][aria-label^="Gallery photo viewer"]');
+      await expect(lightbox).toBeVisible();
+      const lightboxZ = await page.evaluate(() => {
+        const navEl = document.querySelector('nav[aria-label="Mobile quick navigation"]');
+        const lbEl = document.querySelector('[role="dialog"][aria-label^="Gallery photo viewer"]');
+        return {
+          navZ: navEl ? Number(getComputedStyle(navEl).zIndex) : 0,
+          lbZ: lbEl ? Number(getComputedStyle(lbEl).zIndex) : 0,
+        };
+      });
+      expect(lightboxZ.lbZ).toBeGreaterThan(lightboxZ.navZ);
+      await lightbox.getByRole("button", { name: "Close lightbox" }).click();
+      await expect(lightbox).toBeHidden();
+    }
+
+    // Contact page: keyboard-opening input hides the bottom bar, blurring restores it
+    await bottomNav.getByRole("link", { name: "Contact" }).click();
+    await page.waitForURL("**/contact");
+    await expect(
+      bottomNav.getByRole("link", { name: "Contact" })
+    ).toHaveAttribute("aria-current", "page");
+
+    const nameInput = page.locator("main input, main textarea").first();
+    await nameInput.focus();
+    await expect(bottomNav).toHaveAttribute("aria-hidden", "true");
+    await nameInput.blur();
+    await expect(bottomNav).not.toHaveAttribute("aria-hidden", "true");
+
+    // Hidden on /admin/login
+    await page.goto("/admin/login", { waitUntil: "networkidle" });
+    await expect(bottomNav).toHaveCount(0);
+  });
 });

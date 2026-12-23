@@ -28,7 +28,7 @@ export function Header({
   const pathname = usePathname() || "/";
 
   return (
-    <header className="sticky top-0 z-40 border-b border-[#4A3728]/15 bg-[#F5EFE6]/95 backdrop-blur-sm">
+    <header className="sticky top-0 z-40 border-b border-[#4A3728]/15 bg-[#F5EFE6]/95 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] backdrop-blur-sm">
       <div className="mx-auto flex h-18 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         <Link
           href="/"

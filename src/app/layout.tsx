@@ -10,7 +10,7 @@ import "@fontsource/dm-sans/500.css";
 import "@fontsource/dm-sans/600.css";
 import "@fontsource/dm-sans/700.css";
 import "./globals.css";
-import { Footer, Header, JsonLd, SkipLink } from "@/components/layout";
+import { Footer, Header, JsonLd, MobileBottomNav, SkipLink } from "@/components/layout";
 import { getPublicLayoutData } from "@/components/sections/public-data";
 import { ToastProvider } from "@/components/ui";
 import { getSiteUrl } from "@/lib/env";
@@ -20,6 +20,7 @@ export const dynamic = "force-dynamic";
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   themeColor: "#4A3728",
 };
 
@@ -68,10 +69,14 @@ export default async function RootLayout({
             businessName={businessInfo.businessName}
             locality={businessInfo.locality}
           />
-          <main id="main-content" className="min-h-[65vh]">
+          <main
+            id="main-content"
+            className="min-h-[65vh] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]"
+          >
             {children}
           </main>
           <Footer businessInfo={businessInfo} socialLinks={socialLinks} />
+          <MobileBottomNav />
           <JsonLd
             businessInfo={businessInfo}
             siteUrl={siteUrl}
