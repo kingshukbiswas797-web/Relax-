@@ -70,7 +70,7 @@ export function getAuthSecret(): string {
 
 export function getUploadStorageDir(): string {
   const configured = process.env.UPLOAD_STORAGE_DIR?.trim();
-  return path.resolve(process.cwd(), configured && configured.length > 0 ? configured : "./storage/uploads");
+  return path.resolve(/*turbopackIgnore: true*/ process.cwd(), configured && configured.length > 0 ? configured : "./storage/uploads");
 }
 
 export function getMaxUploadBytes(): number {

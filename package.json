@@ -5,15 +5,15 @@
   "scripts": {
     "dev": "next dev",
     "dev:local": "node scripts/with-local-db.mjs -- next dev",
-    "build": "npx.cmd prisma generate && next build",
+    "build": "prisma generate && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "db:generate": "npx.cmd prisma generate",
-    "db:migrate:local": "node scripts/with-local-db.mjs -- npx.cmd prisma migrate deploy",
-    "db:seed:local": "node scripts/with-local-db.mjs -- npx.cmd tsx prisma/seed.ts",
-    "test": "node scripts/with-local-db.mjs --ephemeral -- npx.cmd vitest run",
-    "test:e2e": "node scripts/with-local-db.mjs --ephemeral -- npx.cmd playwright test"
+    "db:generate": "prisma generate",
+    "db:migrate:local": "node scripts/with-local-db.mjs -- npx prisma migrate deploy",
+    "db:seed:local": "node scripts/with-local-db.mjs -- npx tsx prisma/seed.ts",
+    "test": "node scripts/with-local-db.mjs --ephemeral -- npx vitest run",
+    "test:e2e": "node scripts/with-local-db.mjs --ephemeral -- npx playwright test"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
